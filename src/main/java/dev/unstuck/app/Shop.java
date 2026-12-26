@@ -1,0 +1,35 @@
+package dev.unstuck.app;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.yaml.snakeyaml.Yaml;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.json.JsonMapper;
+
+/** What Unstuck is told about the company it helps. It all comes from one file. */
+public record Shop(String name, String thing, String about, Database database, String kafka, List<String> topics, List<Program> services, String bank,
+                   String journey, int stuckAfterSeconds, List<String> places, List<Fix> fixes, List<Rule> rules, List<Check> never) {
+    public record Database(String url, String user, String password, List<String> schemas) {}
+    public record Program(String name, String health, String log, String settings) {}
+    public record Fix(String id, String title, String about, String needs, boolean once, boolean money, List<Check> checks, String call) {}
+    /** One thing that must be true. Exactly one of sql, http, up, down, allUp and nothingWaiting says how to find out. */
+    public record Check(String says, String sql, String http, String field, String is, Integer atMost, String up, String down, boolean allUp, boolean nothingWaiting) {}
+    public record Rule(String fix, String service, String where, String cause) {}
+
+    Fix fix(String id) { return fixes.stream().filter(f -> f.id.equals(id)).findFirst().orElse(null); }
+    Program program(String name) { return services.stream().filter(s -> s.name.equals(name)).findFirst().orElse(null); }
+
+    @Configuration static class Load {
+        @Bean JsonMapper plain() { return new JsonMapper(); }
+        @Bean Shop shop(@Value("${unstuck.system}") String file) throws Exception {
+            var json = JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+                    .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).disable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES).build();
+            return json.convertValue(new Yaml().load(Files.readString(Path.of(file))), Shop.class);
+        }
+    }
+}

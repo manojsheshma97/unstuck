@@ -1,0 +1,5 @@
+#!/bin/sh
+# The same check before every commit, on what is about to be committed.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+[ -s private-words.txt ] || exit 0
+if git grep --cached -inIFf private-words.txt; then echo "Not committed: private words."; exit 1; fi

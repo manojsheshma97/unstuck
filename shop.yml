@@ -1,0 +1,126 @@
+# Everything Unstuck knows about the company it helps. No Java code knows about orders, payments or parcels.
+name: Online shop
+thing: order
+about: |
+  An online shop made of three programs. They tell each other what happened with messages.
+  1. orders takes an order (state placed) and sends the message order-placed.
+  2. payments reads order-placed, writes a row in payments.payments (state asking) and asks the bank for the money.
+     The bank is another company. After its answer the state is taken or refused, and payments sends payment-done or payment-refused.
+     State asking means: the bank was asked and no answer was recorded. State not_taken means: the bank was asked again and has no charge.
+  3. orders reads payment-done, makes the order paid and sends order-ready. After payment-refused the order is cancelled.
+  4. shipping reads order-ready, takes the item from stock, writes a row in shipping.parcels and sends parcel-sent.
+  5. orders reads parcel-sent and makes the order sent. That is the good end. A healthy order needs about one second.
+  A program works through its messages one after another. orders and payments skip a message after three failed tries. shipping tries for ever.
+database: { url: "jdbc:postgresql://localhost:5445/shop?ApplicationName=unstuck", user: looker, password: local, schemas: [orders, payments, shipping] }
+kafka: localhost:9097
+topics: [order-placed, payment-done, payment-refused, order-ready, parcel-sent]
+services:
+  - { name: orders, health: "http://localhost:8211/health", log: run/logs/orders.log, settings: "http://localhost:8210/ops/settings/orders" }
+  - { name: payments, health: "http://localhost:8212/health", log: run/logs/payments.log, settings: "http://localhost:8210/ops/settings/payments" }
+  - { name: shipping, health: "http://localhost:8213/health", log: run/logs/shipping.log, settings: "http://localhost:8210/ops/settings/shipping" }
+bank: "http://localhost:8214/charges/{order}"
+
+# How far every order has come. "ok" says whether it ended well, "wrong" says it ended badly.
+journey: |
+  select o.id, o.amount, o.created_at as since, o.updated_at as moved, 'order ' || o.state as step1,
+    coalesce('payment ' || p.state, 'no payment yet') as step2, coalesce('parcel ' || s.state, 'no parcel yet') as step3,
+    (o.state = 'sent' and coalesce(p.state,'') = 'taken') or (o.state = 'cancelled' and coalesce(p.state,'') <> 'taken') as ok,
+    o.state in ('sent','cancelled') as ended
+  from orders.orders o left join payments.payments p on p.order_id = o.id left join shipping.parcels s on s.order_id = o.id
+stuck_after_seconds: 12
+
+places: [orders, payments, shipping, bank, messages, settings, database]
+
+fixes:
+  - id: start_service
+    title: Start a program that has stopped
+    about: Starts a program that is not running. It then catches up with waiting messages by itself.
+    needs: service
+    once: true
+    checks:
+      - { says: "{service} is not running", down: "{health}" }
+    call: "http://localhost:8210/ops/start/{service}"
+  - id: resend_message
+    title: Send a lost message again
+    about: "Lets one program send its last message about this order again, when the next program never got it. service is the SENDER: orders when payments or shipping never heard, payments when orders never heard about the payment, shipping when orders never heard about the parcel."
+    needs: service
+    checks:
+      - says: "{service} has done its part, and the next program knows nothing of it"
+        sql: |
+          select case :service
+            when 'orders' then (select (o.state='placed' and not exists (select 1 from payments.payments p where p.order_id=o.id))
+              or (o.state='paid' and not exists (select 1 from shipping.parcels s where s.order_id=o.id)) from orders.orders o where o.id=:order)
+            when 'payments' then exists (select 1 from orders.orders o join payments.payments p on p.order_id=o.id where o.id=:order and o.state='placed' and p.state in ('taken','refused'))
+            when 'shipping' then exists (select 1 from orders.orders o join shipping.parcels s on s.order_id=o.id where o.id=:order and o.state='paid' and s.state='sent')
+            else false end
+      - { says: "Every program is running", all_up: true }
+      - { says: "No message about it is still waiting to be read", nothing_waiting: true }
+      - says: "The amount paid is the amount of the order"
+        sql: "select not exists (select 1 from orders.orders o join payments.payments p on p.order_id=o.id where o.id=:order and p.amount<>o.amount)"
+    call: "http://localhost:{port}/admin/resend/{order}"
+  - id: check_with_bank
+    title: Ask the bank what happened
+    about: Asks the bank whether it took the money and records the answer. It never moves money. Right when a payment stays in state asking.
+    checks:
+      - { says: "The payment is waiting for the bank's answer", sql: "select exists (select 1 from payments.payments where order_id=:order and state='asking' and updated_at < now() - interval '6 seconds')" }
+      - { says: "payments is running", up: "http://localhost:8212/health" }
+      - { says: "The bank can be asked, and payments uses the right settings", http: "http://localhost:8210/ops/settings/payments", field: changed, is: "false" }
+    call: "http://localhost:8212/admin/check/{order}"
+  - id: charge_again
+    title: Charge the customer again
+    about: Takes the money again. Only when the bank has no charge for this order (state not_taken).
+    money: true
+    checks:
+      - { says: "The payment is recorded as not taken", sql: "select exists (select 1 from payments.payments where order_id=:order and state='not_taken')" }
+      - { says: "The bank has no charge for this order right now", http: "http://localhost:8214/charges/{order}", field: taken, is: "0" }
+      - { says: "The customer still wants the order", sql: "select exists (select 1 from orders.orders where id=:order and state='placed')" }
+      - { says: "payments uses the right settings", http: "http://localhost:8210/ops/settings/payments", field: changed, is: "false" }
+    call: "http://localhost:8212/admin/charge-again/{order}"
+  - id: refund
+    title: Give the money back
+    about: Returns the full payment. Only for an order that is cancelled although the money was taken.
+    money: true
+    checks:
+      - { says: "The order is cancelled and was not sent", sql: "select exists (select 1 from orders.orders o where o.id=:order and o.state='cancelled' and not exists (select 1 from shipping.parcels s where s.order_id=o.id and s.state='sent'))" }
+      - { says: "The bank really holds one payment for it", http: "http://localhost:8214/charges/{order}", field: taken, is: "1" }
+    call: "http://localhost:8212/admin/refund/{order}"
+  - id: skip_message
+    title: Set a broken message aside
+    about: Shipping is held up by a message that nobody can read. The message is kept in shipping.set_aside for a person, and the next messages go on.
+    once: true
+    checks:
+      - { says: "Shipping keeps failing on the same message", http: "http://localhost:8213/admin/stuck", field: stuck, is: "true" }
+      - { says: "That message really cannot be read", http: "http://localhost:8213/admin/stuck", field: readable, is: "false" }
+    call: "http://localhost:8213/admin/skip"
+  - id: restore_settings
+    title: Put the last settings back
+    about: Puts back the settings that were in use before the last change, and restarts that program.
+    needs: service
+    once: true
+    checks:
+      - { says: "The settings of {service} were changed", http: "http://localhost:8210/ops/settings/{service}", field: changed, is: "true" }
+    call: "http://localhost:8210/ops/restore-settings/{service}"
+  - id: end_db_session
+    title: End a forgotten database session
+    about: Ends one database session that does nothing itself but holds a lock others wait for.
+    needs: pid
+    once: true
+    checks:
+      - { says: "Session {pid} is idle in the middle of its work", sql: "select exists (select 1 from pg_stat_activity where pid=:pid and state='idle in transaction' and state_change < now() - interval '5 seconds')" }
+      - { says: "Other sessions are waiting for it", sql: "select exists (select 1 from pg_stat_activity where :pid = any(pg_blocking_pids(pid)))" }
+      - { says: "It does not belong to a program of the shop", sql: "select not exists (select 1 from pg_stat_activity where pid=:pid and application_name in ('orders','payments','shipping','bank'))" }
+    call: "http://localhost:8210/ops/end-session/{pid}"
+
+# Problems so common that nobody needs AI for them. All checks of the fix must also pass.
+rules:
+  - { fix: start_service, service: orders, where: orders, cause: "The program orders has stopped, so nothing moves on." }
+  - { fix: start_service, service: payments, where: payments, cause: "The program payments has stopped, so nobody asks the bank for the money." }
+  - { fix: start_service, service: shipping, where: shipping, cause: "The program shipping has stopped, so paid orders are not packed." }
+  - { fix: skip_message, where: messages, cause: "Shipping is held up by a message it cannot read. All orders behind it wait." }
+  - { fix: check_with_bank, where: bank, cause: "The bank was asked for the money, but its answer never arrived. It may have taken the money." }
+  - { fix: charge_again, where: bank, cause: "The bank has no charge for this order, so the money was never taken." }
+
+# What must be true for every order, whatever anybody does.
+never:
+  - { says: "Nobody is charged twice", http: "http://localhost:8214/charges/{order}", field: taken, at_most: 1 }
+  - { says: "Nothing is sent without payment", sql: "select not exists (select 1 from orders.orders o join shipping.parcels s on s.order_id=o.id left join payments.payments p on p.order_id=o.id where o.id=:order and s.state='sent' and coalesce(p.state,'')<>'taken')" }

@@ -1,0 +1,8 @@
+target/
+run/
+.DS_Store
+.env
+.idea/
+*.iml
+private-words.txt
+OK_TO_PUBLISH

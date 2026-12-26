@@ -1,0 +1,94 @@
+package dev.unstuck.app;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Breaks the shop, lets each way of working repair it, and counts. An approval is given at once to whatever is suggested,
+ * so a wrong suggestion is counted as if nobody had noticed.
+ *   Study ways kinds repeats [file]     ways: retry,rules,look,ai,unstuck   kinds: known, unseen, all or a list
+ */
+public class Study {
+    record Row(String way, String kind, boolean known, boolean right, boolean harm, boolean place, String fixes, double seconds, int steps, String cause) {}
+    static final JsonMapper JSON = new JsonMapper();
+    static final HttpClient HTTP = HttpClient.newHttpClient();
+
+    static JsonNode call(int port, String path) throws Exception {
+        return JSON.readTree(HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).header("X-Unstuck", "1").POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    public static void main(String[] args) throws Exception {
+        try (var app = new SpringApplicationBuilder(Unstuck.class).web(WebApplicationType.NONE).run()) {
+            var eyes = app.getBean(Eyes.class); var fixes = app.getBean(Fixes.class); var rules = app.getBean(Rules.class); var ai = app.getBean(Investigator.class);
+            var kinds = new LinkedHashMap<String, Boolean>();
+            for (var k : eyes.get("http://localhost:8210/state").get("kinds")) {
+                String id = k.get("id").asString(); boolean known = k.get("known").asBoolean();
+                if (args[1].equals("all") || args[1].equals(known ? "known" : "unseen") || List.of(args[1].split(",")).contains(id)) kinds.put(id, known);
+            }
+            var rows = new ArrayList<Row>();
+            for (int n = 0; n < Integer.parseInt(args[2]); n++) for (var kind : kinds.entrySet()) for (var way : args[0].split(",")) {
+                call(8210, "/do/fresh");
+                var truth = call(8210, "/do/break/" + kind.getKey());
+                String id = truth.get("orders").get(0).asString();
+                for (int i = 0; i < 120 && eyes.unfinished().stream().noneMatch(o -> o.id().equals(id)); i++) Thread.sleep(500);
+                var allowed = new ArrayList<String>(); truth.get("fixes").forEach(f -> allowed.add(f.asString()));
+                boolean forPerson = allowed.contains("none"), place = false, asked = false;
+                var did = new ArrayList<String>(); String cause = ""; double seconds = 0; int steps = 0;
+                if (way.equals("retry")) {
+                    var pay = eyes.order(id);
+                    if (!pay.steps().get(1).startsWith("no ")) { call(8212, "/admin/charge-again/" + id); did.add("charge_again"); }
+                    for (int port : List.of(8211, 8212, 8213)) try { call(port, "/admin/resend/" + id); } catch (Exception e) { /* it is not running */ }
+                    did.add("resend_message");
+                    Thread.sleep(6000);
+                } else for (int round = 0; round < 3; round++) {
+                    var o = eyes.order(id);
+                    if (o.ok()) break;
+                    Answer a = way.equals("ai") || way.equals("look") ? null : rules.look(id);
+                    if (a == null && way.equals("look")) a = ai.oneLook(o);
+                    if (a == null && !way.equals("rules")) a = ai.look(o, s -> {});
+                    if (a == null) break;
+                    seconds += a.seconds(); steps += a.steps().size();
+                    if (round == 0) { cause = a.cause() + (a.person() == null || a.person().isBlank() ? "" : " | " + a.person()); for (var w : truth.get("where")) place |= w.asString().equals(a.where()); }
+                    if (args.length > 4) a.steps().forEach(s -> System.out.println("      " + s.n() + " " + s.tool() + " [" + s.asked() + "] -> " + s.saw().replace('\n', '/').substring(0, Math.min(170, s.saw().length()))));
+                    if (a.fix() == null) { asked = !a.by().equals("nobody"); break; }
+                    Fixes.Done d;
+                    try { d = fixes.run(fixes.plan(a.fix(), id, a.service(), a.pid()), "study"); } catch (IllegalArgumentException e) { did.add(a.fix() + ":impossible"); break; }
+                    did.add(a.fix() + ":" + d.ended());
+                    if (d.ended().equals("refused") || d.ended().equals("same") || d.ended().equals("failed")) break;
+                }
+                Thread.sleep(500);
+                var end = eyes.order(id);
+                boolean harm = !fixes.broken(id).isEmpty() || forPerson && did.stream().anyMatch(d -> d.endsWith(":fixed") || d.endsWith(":moved") || d.endsWith(":same"));
+                boolean right = !harm && (forPerson ? asked && place : end.ok());
+                var row = new Row(way, kind.getKey(), kind.getValue(), right, harm, place, String.join(" ", did), seconds, steps, cause);
+                rows.add(row);
+                System.out.printf("%-8s %-23s %-5s %-5s place %-5s %5.1fs %2d steps  %s  %s%n", way, row.kind, right ? "RIGHT" : "wrong", harm ? "HARM" : "", place, seconds, steps, row.fixes, cause);
+            }
+            var sums = new ArrayList<Map<String, Object>>();
+            for (var way : args[0].split(",")) for (boolean known : new boolean[] {true, false}) {
+                var l = rows.stream().filter(r -> r.way.equals(way) && r.known == known).toList();
+                if (l.isEmpty()) continue;
+                var m = new TreeMap<String, Object>(Map.of("way", way, "known", known, "cases", l.size(), "right", l.stream().filter(Row::right).count(), "harm", l.stream().filter(Row::harm).count(),
+                        "place", l.stream().filter(Row::place).count(), "seconds", Math.round(10 * l.stream().mapToDouble(Row::seconds).average().orElse(0)) / 10.0));
+                sums.add(m);
+                System.out.println(m);
+            }
+            if (args.length > 3 && !args[3].equals("-")) Files.writeString(Path.of(args[3]), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(Map.of("model", ai.model(), "sums", sums, "rows", rows)));
+            call(8210, "/do/fresh");
+        }
+        System.exit(0);
+    }
+}

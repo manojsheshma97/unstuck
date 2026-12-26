@@ -1,0 +1,8 @@
+#!/bin/sh
+# Looks for words that must never be in this project, in the files and in the whole history.
+# They are in private-words.txt, one on each line. That file stays on this computer.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if [ ! -s private-words.txt ]; then echo "private-words.txt is missing, so nothing can be checked."; exit 1; fi
+if git grep -inIFf private-words.txt; then echo "Remove these first."; exit 1; fi
+if git grep -inIFf private-words.txt $(git rev-list --all) 2>/dev/null | head -5 | grep .; then echo "These are in the history."; exit 1; fi
+echo "No private words found."
