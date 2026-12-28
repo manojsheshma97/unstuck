@@ -1,5 +1,6 @@
 package dev.unstuck.shop;
 
+import dev.unstuck.service.Service;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;

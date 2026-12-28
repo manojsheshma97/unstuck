@@ -39,10 +39,14 @@ class AnswerTest {
     @Test void aStrangeOrderNumberIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> new Fixes(shop, null, null).plan("refund", "A1/../x", null, null));
     }
-    @Test void everyFixHasChecksAndEveryRuleAFix() {
+    @Test void everyFixHasChecksAndEveryRuleAFix() throws Exception { for (var f : List.of("shop.yml", "subscriptions.yml")) complete(new Shop.Load().shop(f)); }
+    private static void complete(Shop shop) throws Exception {
         for (var f : shop.fixes()) assertFalse(f.checks().isEmpty(), f.id());
         for (var r : shop.rules()) { assertNotNull(shop.fix(r.fix())); assertTrue(shop.places().contains(r.where())); }
-        assertTrue(shop.fix("refund").money() && shop.fix("charge_again").money());
+        // Every fix whose address moves money says so. What it says decides whether it may ever run by itself.
+        for (var f : shop.fixes()) assertEquals(f.call().matches(".*/admin/(refund|refund-extra|collect|charge-again|ask-again)/.*"), f.money(), f.id());
+        assertTrue(shop.places().containsAll(shop.services().stream().map(Shop.Program::name).toList()) && shop.places().contains(shop.outside().name()));
+        try (var guides = Files.list(Path.of(shop.guides()))) { assertTrue(guides.findAny().isPresent()); }
     }
     static Notebook.Outcome outcome(String decision, String how, String ended) { return new Notebook.Outcome(decision, how, ended); }
     @Test void trustIsEarnedByDecisionsAndLostByOneFailure() {
@@ -74,10 +78,10 @@ class AnswerTest {
         try (var files = Files.list(Path.of("src/main/java/dev/unstuck/app"))) {
             for (var f : files.toList()) {
                 var text = Files.readString(f);
-                assertFalse(text.contains("dev.unstuck.shop") || text.contains("dev.unstuck.runner"), f.toString());
-                if (!f.endsWith("Study.java") && !f.endsWith("Speed.java")) assertFalse(text.contains("/do/") || text.contains("8210"), f.toString());
+                assertFalse(text.contains("dev.unstuck.shop") || text.contains("dev.unstuck.subscriptions") || text.contains("dev.unstuck.service") || text.contains("dev.unstuck.runner"), f.toString());
+                if (!f.endsWith("Study.java") && !f.endsWith("Speed.java")) assertFalse(text.contains("/do/") || text.contains("8210") || text.contains("8220"), f.toString());
             }
         }
-        assertFalse(Files.readString(Path.of("shop.yml")).contains("/do/"));
+        for (var f : List.of("shop.yml", "subscriptions.yml")) assertFalse(Files.readString(Path.of(f)).contains("/do/"), f);
     }
 }

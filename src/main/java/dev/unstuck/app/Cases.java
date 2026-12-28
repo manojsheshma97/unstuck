@@ -76,7 +76,7 @@ public class Cases {
         if (c.answer == null || !String.valueOf(c.answer.fix()).equals(fix)) throw new IllegalStateException("The suggestion has changed. Look again.");
         var wanted = new java.util.HashSet<>(orders);
         var plans = (shop.fix(fix).once() ? c.orders.subList(0, 1) : c.orders).stream().filter(o -> wanted.contains(o.id())).map(o -> fixes.unchecked(fix, o.id(), c.answer.service(), c.answer.pid())).toList();
-        if (plans.isEmpty()) throw new IllegalStateException("These orders are no longer stuck.");
+        if (plans.isEmpty()) throw new IllegalStateException("This is no longer stuck.");
         return run(c, plans, by.strip(), "person");
     }
     List<Fixes.Done> run(Case c, List<Fixes.Plan> plans, String by, String how) {

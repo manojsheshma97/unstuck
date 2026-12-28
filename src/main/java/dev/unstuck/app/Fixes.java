@@ -47,7 +47,7 @@ public class Fixes {
     Plan unchecked(String id, String order, String service, Integer pid) {
         var fix = shop.fix(id);
         if (fix == null) throw new IllegalArgumentException("There is no fix " + id + ".");
-        if (order == null || !order.matches("[A-Za-z0-9-]{1,40}")) throw new IllegalArgumentException("Which order?");
+        if (order == null || !order.matches("[A-Za-z0-9-]{1,40}")) throw new IllegalArgumentException("Which " + shop.thing() + "?");
         var p = new HashMap<String, Object>();
         p.put("order", order);
         if ("service".equals(fix.needs())) {

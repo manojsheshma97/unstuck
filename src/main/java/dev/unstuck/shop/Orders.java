@@ -1,5 +1,6 @@
 package dev.unstuck.shop;
 
+import dev.unstuck.service.Service;
 import java.util.List;
 import java.util.Map;
 

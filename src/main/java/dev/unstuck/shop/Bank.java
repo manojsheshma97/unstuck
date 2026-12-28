@@ -1,5 +1,6 @@
 package dev.unstuck.shop;
 
+import dev.unstuck.service.Service;
 import java.util.Map;
 
 /** Stands in for a bank, which is another company. It can answer late or not at all, like a real one. */

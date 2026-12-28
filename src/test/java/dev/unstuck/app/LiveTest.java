@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-/** Breaks the running shop (./start.sh) and checks that no unsafe fix gets through. Starts the shop afresh. */
+/** Breaks the running shop (./start.sh shop) and checks that no unsafe fix gets through. Starts the shop afresh. */
 @Tag("live")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"unstuck.automatic=false", "unstuck.notebook=live_test"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"unstuck.system=shop.yml", "unstuck.automatic=false", "unstuck.notebook=live_test"})
 class LiveTest {
     @Autowired Eyes eyes;
     @Autowired Fixes fixes;
@@ -28,9 +28,14 @@ class LiveTest {
     @Autowired Shop shop;
     @org.springframework.beans.factory.annotation.Value("${local.server.port}") int port;
 
-    @BeforeAll static void fresh() throws Exception { Study.alone(); Study.call(8210, "/do/fresh"); }
-    @AfterAll static void clean() throws Exception { Study.call(8210, "/do/fresh"); }
+    @BeforeAll static void fresh() throws Exception { Speed.port = 8210; org.junit.jupiter.api.Assumptions.assumeTrue(runs("shop"), "the shop is not running"); Study.alone(); Study.call(8210, "/do/fresh"); }
+    @AfterAll static void clean() throws Exception { if (runs("shop")) Study.call(8210, "/do/fresh"); }
 
+    static boolean runs(String business) throws Exception { return runs(business, 8210); }
+    static boolean runs(String business, int port) throws Exception {
+        try { return Study.JSON.readTree(Study.HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/state")).build(), HttpResponse.BodyHandlers.ofString()).body()).path("id").asString("").equals(business); }
+        catch (java.io.IOException e) { return false; }
+    }
     String broken(String kind) throws Exception {
         String id = Study.call(8210, "/do/break/" + kind).get("orders").get(0).asString();
         for (int i = 0; i < 100 && eyes.unfinished().stream().noneMatch(o -> o.id().equals(id)); i++) Thread.sleep(500);

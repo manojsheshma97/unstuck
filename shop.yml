@@ -1,4 +1,5 @@
 # Everything Unstuck knows about the company it helps. No Java code knows about orders, payments or parcels.
+id: shop
 name: Online shop
 thing: order
 about: |
@@ -18,7 +19,9 @@ services:
   - { name: orders, health: "http://localhost:8211/health", log: run/logs/orders.log, settings: "http://localhost:8210/ops/settings/orders" }
   - { name: payments, health: "http://localhost:8212/health", log: run/logs/payments.log, settings: "http://localhost:8210/ops/settings/payments" }
   - { name: shipping, health: "http://localhost:8213/health", log: run/logs/shipping.log, settings: "http://localhost:8210/ops/settings/shipping" }
-bank: "http://localhost:8214/charges/{order}"
+outside: { name: bank, by: payments, charges: "http://localhost:8214/charges/{order}" }
+guides: guides/shop
+page: "http://localhost:8210"
 
 # How far every order has come. "ok" says whether it ended well, "wrong" says it ended badly.
 journey: |

@@ -40,7 +40,7 @@ class Api {
 
     private Map<String, Object> read(String open) {
         var out = new HashMap<String, Object>();
-        out.put("shop", shop.name());
+        out.put("shop", shop.name()); out.put("asker", shop.outside().by()); out.put("page", shop.page()); out.put("thing", shop.thing()); out.put("outside", shop.outside().name());
         out.put("counts", eyes.counts());
         out.put("busy", cases.busy() != null);
         out.put("cases", cases.all().stream().map(c -> {
@@ -59,7 +59,7 @@ class Api {
         out.put("automatic", notebook.paused() ? List.of() : trust.all().stream().filter(Trust.State::on).map(Trust.State::title).toList());
         return out;
     }
-    @GetMapping("/about") Map<String, Object> about() { return Map.of("model", ai.model(), "ready", ai.ready(), "fixes", shop.fixes().stream().map(f -> Map.of("title", f.title(), "about", f.about(), "money", f.money(), "checks", f.checks().stream().map(Shop.Check::says).toList())).toList()); }
+    @GetMapping("/about") Map<String, Object> about() { return Map.of("page", shop.page(), "id", shop.id(), "name", shop.name(), "thing", shop.thing(), "model", ai.model(), "ready", ai.ready(), "fixes", shop.fixes().stream().map(f -> Map.of("title", f.title(), "about", f.about(), "money", f.money(), "checks", f.checks().stream().map(Shop.Check::says).toList())).toList()); }
     @PostMapping("/look") Map<String, Object> look(@RequestBody Which w) { cases.look(w.key); changed(); return Map.of("started", true); }
     @PostMapping("/fix") List<Fixes.Done> fix(@RequestBody Which w) {
         try { return cases.fix(w.key, w.fix, w.orders == null ? List.of() : w.orders, w.by); } finally { changed(); }
@@ -73,8 +73,9 @@ class Api {
         if (o == null) throw new IllegalArgumentException("There is no " + shop.thing() + " " + wanted + ".");
         String number = o.id();
         var history = eyes.history(number);
-        var out = new HashMap<String, Object>(Map.of("order", o, "events", history.events(), "silent", history.silent(), "bank", eyes.bank(number), "done", notebook.about(number)));
+        var out = new HashMap<String, Object>(Map.of("order", o, "events", history.events(), "silent", history.silent(), "charges", eyes.outside(number), "done", notebook.about(number)));
         out.put("key", cases.all().stream().filter(c -> c.orders().stream().anyMatch(x -> x.id().equals(number))).map(Cases.Case::key).findFirst().orElse(null));
+        out.put("thing", shop.thing()); out.put("outside", shop.outside().name());
         out.put("titles", shop.fixes().stream().collect(java.util.stream.Collectors.toMap(Shop.Fix::id, Shop.Fix::title)));
         return out;
     }
@@ -91,7 +92,7 @@ class Api {
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     ResponseEntity<Map<String, String>> no(RuntimeException e) { return ResponseEntity.status(409).body(Map.of("error", String.valueOf(e.getMessage()))); }
     @ExceptionHandler(org.springframework.dao.DataAccessException.class)
-    ResponseEntity<Map<String, String>> down(Exception e) { return ResponseEntity.status(503).body(Map.of("error", "The shop's database cannot be reached.")); }
+    ResponseEntity<Map<String, String>> down(Exception e) { return ResponseEntity.status(503).body(Map.of("error", "The database cannot be reached.")); }
 
     /** Other web pages must not be able to approve a fix: they cannot send this header, and their address is not localhost. */
     @Component static class OnlyFromHere extends OncePerRequestFilter {

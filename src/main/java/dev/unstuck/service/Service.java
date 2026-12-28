@@ -1,4 +1,4 @@
-package dev.unstuck.shop;
+package dev.unstuck.service;
 
 import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariConfig;
@@ -31,15 +31,15 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import tools.jackson.databind.json.JsonMapper;
 
-/** What every program of the shop needs: its settings, log, database, web address and messages. */
-abstract class Service {
-    interface Handler { Object answer(String id, Map<String, Object> body) throws Exception; }
+/** What every program of a business needs: its settings, log, database, web address and messages. */
+public abstract class Service {
+    public interface Handler { Object answer(String id, Map<String, Object> body) throws Exception; }
     /** An answer that is not "all went well". */
-    static class Refused extends RuntimeException { Refused(String why) { super(why); } }
+    public static class Refused extends RuntimeException { public Refused(String why) { super(why); } }
 
-    static final JsonMapper JSON = new JsonMapper();
-    final String name;
-    final Properties settings = new Properties();
+    protected static final JsonMapper JSON = new JsonMapper();
+    protected final String name;
+    protected final Properties settings = new Properties();
     private final Path log;
     private final HikariDataSource db;
     private final KafkaProducer<String, String> producer;
@@ -47,12 +47,12 @@ abstract class Service {
     private volatile ConsumerRecord<String, String> stuckOn;
     private volatile int tries;
 
-    Service(String name, int port) throws IOException {
+    protected Service(String name, int port) throws IOException {
         this.name = name;
-        settings.load(new StringReader(Files.readString(Path.of("run/settings/" + name + ".properties"))));
-        log = Path.of("run/logs/" + name + ".log");
+        settings.load(new StringReader(Files.readString(Path.of(System.getProperty("unstuck.run") + "/settings/" + name + ".properties"))));
+        log = Path.of(System.getProperty("unstuck.run") + "/logs/" + name + ".log");
         var c = new HikariConfig();
-        c.setJdbcUrl("jdbc:postgresql://localhost:5445/shop?ApplicationName=" + name);
+        c.setJdbcUrl("jdbc:postgresql://localhost:5445/" + System.getProperty("unstuck.database") + "?ApplicationName=" + name);
         c.setUsername(name + "_app"); c.setPassword("local"); c.setMaximumPoolSize(3); c.setConnectionTimeout(5000);
         db = new HikariDataSource(c);
         producer = new KafkaProducer<>(Map.of("bootstrap.servers", "localhost:9097", "linger.ms", "0"), new StringSerializer(), new StringSerializer());
@@ -62,9 +62,13 @@ abstract class Service {
         on("GET", "/admin/stuck", (id, body) -> stuck());
     }
 
-    void start() { http.start(); info("started"); }
+    public void start() { http.start(); info("started"); }
 
-    void on(String method, String path, Handler h) {
+    /** What came in, for a program that has to check who sent it. */
+    protected record Request(String signature, String text) {}
+    protected static final ThreadLocal<Request> REQUEST = new ThreadLocal<>();
+
+    protected void on(String method, String path, Handler h) {
         http.createContext(path, x -> {
             int code = 200;
             Object out;
@@ -73,6 +77,7 @@ abstract class Service {
                 String text = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 @SuppressWarnings("unchecked") Map<String, Object> body = text.isBlank() ? Map.of() : JSON.readValue(text, Map.class);
                 String rest = x.getRequestURI().getPath().substring(path.length());
+                REQUEST.set(new Request(x.getRequestHeaders().getFirst("X-Signature"), text));
                 out = h.answer(rest.startsWith("/") ? rest.substring(1) : rest, body);
             } catch (Refused e) { code = 409; out = Map.of("error", e.getMessage());
             } catch (Exception e) { code = 500; out = Map.of("error", String.valueOf(e.getMessage())); error(e.toString()); }
@@ -83,25 +88,25 @@ abstract class Service {
         });
     }
 
-    void info(String s) { line("INFO ", s); }
-    void warn(String s) { line("WARN ", s); }
-    void error(String s) { line("ERROR", s.replace('\n', ' ')); }
+    protected void info(String s) { line("INFO ", s); }
+    protected void warn(String s) { line("WARN ", s); }
+    protected void error(String s) { line("ERROR", s.replace('\n', ' ')); }
     private synchronized void line(String level, String s) {
         try { Files.writeString(log, OffsetDateTime.now().truncatedTo(ChronoUnit.MILLIS) + " " + level + " " + s + "\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND); }
         catch (IOException e) { System.err.println(s); }
     }
 
-    int change(String sql, Object... args) throws SQLException {
+    protected int change(String sql, Object... args) throws SQLException {
         try (var c = db.getConnection(); var p = c.prepareStatement(sql)) {
             for (int i = 0; i < args.length; i++) p.setObject(i + 1, args[i]);
             return p.executeUpdate();
         }
     }
-    Map<String, Object> row(String sql, Object... args) throws SQLException {
+    protected Map<String, Object> row(String sql, Object... args) throws SQLException {
         var all = rows(sql, args);
         return all.isEmpty() ? null : all.getFirst();
     }
-    List<Map<String, Object>> rows(String sql, Object... args) throws SQLException {
+    protected List<Map<String, Object>> rows(String sql, Object... args) throws SQLException {
         try (var c = db.getConnection(); var p = c.prepareStatement(sql)) {
             for (int i = 0; i < args.length; i++) p.setObject(i + 1, args[i]);
             var out = new ArrayList<Map<String, Object>>();
@@ -116,17 +121,17 @@ abstract class Service {
         }
     }
 
-    void send(String topic, String key, Map<String, ?> message) throws Exception {
+    protected void send(String topic, String key, Map<String, ?> message) throws Exception {
         producer.send(new ProducerRecord<>(topic, key, JSON.writeValueAsString(message))).get();
         info("sent " + topic + " for " + key);
     }
 
-    interface Reader { void read(String topic, Map<String, Object> message) throws Exception; }
+    public interface Reader { void read(String topic, Map<String, Object> message) throws Exception; }
 
     /** Reads messages one after another. With keepTrying a bad message is tried for ever, otherwise it is skipped after three tries. */
-    void listen(List<String> topics, boolean keepTrying, Reader reader) {
+    protected void listen(List<String> topics, boolean keepTrying, Reader reader) {
         Thread.ofPlatform().name("messages").start(() -> {
-            try (var consumer = new KafkaConsumer<>(Map.<String, Object>of("bootstrap.servers", "localhost:9097", "group.id", name,
+            try (var consumer = new KafkaConsumer<>(Map.<String, Object>of("bootstrap.servers", "localhost:9097", "group.id", System.getProperty("unstuck.readers", "") + name,
                     "enable.auto.commit", "false", "auto.offset.reset", "earliest", "session.timeout.ms", "6000"), new StringDeserializer(), new StringDeserializer())) {
                 consumer.subscribe(topics);
                 while (true) for (var r : consumer.poll(Duration.ofMillis(300))) {
@@ -156,7 +161,7 @@ abstract class Service {
         skip = -1;
         return true;
     }
-    Object skipStuck() {
+    protected Object skipStuck() {
         var r = stuckOn;
         if (r == null || tries < 3) throw new Refused("no message is stuck");
         skip = r.offset();

@@ -72,11 +72,16 @@ public class Eyes {
         var f = full;
         var began = Instant.now();
         long t = System.nanoTime();
-        try {
-            return full = db.sql("select count(*) as n, count(*) filter (where ok) as good, coalesce(array_agg(id) filter (where ended and not ok), '{}') as bad from (" + shop.journey() + ") j")
-                    .query((r, i) -> new Full(began, System.nanoTime() - t, r.getLong("n"), r.getLong("good"), (String[]) r.getArray("bad").getArray())).single();
-        } catch (org.springframework.dao.DataAccessException e) {
-            if (f == null) throw e;
+        try (var c = pool.getConnection()) { // the only question that may take longer than the few seconds the database allows
+            c.setAutoCommit(false);
+            try (var s = c.createStatement()) {
+                s.execute("set local statement_timeout = '30s'");
+                var r = s.executeQuery("select count(*) as n, count(*) filter (where ok) as good, coalesce(array_agg(id) filter (where ended and not ok), '{}') as bad from (" + shop.journey() + ") j");
+                r.next();
+                return full = new Full(began, System.nanoTime() - t, r.getLong("n"), r.getLong("good"), (String[]) r.getArray("bad").getArray());
+            } finally { c.rollback(); }
+        } catch (java.sql.SQLException e) {
+            if (f == null) throw new org.springframework.dao.DataAccessResourceFailureException("The database did not answer.", e);
             return full = new Full(began, 1_200_000_000L, f.all, f.good, f.endedBadly); // too slow just now: the quick look goes on, and this is tried again in a minute
         }
     }
@@ -168,9 +173,9 @@ public class Eyes {
         if (p == null) return "Error: no program " + program + ".";
         try { return get(p.settings()).toString(); } catch (Exception e) { return "Error: " + e.getMessage(); }
     }
-    String bank(String order) {
-        if (order == null || !order.matches("[A-Za-z0-9-]{1,40}")) return "Error: which order?";
-        try { return get(shop.bank().replace("{order}", order)).toString(); } catch (Exception e) { return "The bank did not answer."; }
+    String outside(String order) {
+        if (order == null || !order.matches("[A-Za-z0-9-]{1,40}")) return "Error: which " + shop.thing() + "?";
+        try { return get(shop.outside().charges().replace("{order}", order)).toString(); } catch (Exception e) { return "The " + shop.outside().name() + " did not answer."; }
     }
 
     /** How many messages each program has not read yet. */
@@ -180,7 +185,7 @@ public class Eyes {
             var ends = kafka.listOffsets(shop.topics().stream().collect(Collectors.toMap(t -> new TopicPartition(t, 0), t -> OffsetSpec.latest()))).all().get();
             for (var s : shop.services()) {
                 long n = 0;
-                for (var e : kafka.listConsumerGroupOffsets(s.name()).partitionsToOffsetAndMetadata().get().entrySet())
+                for (var e : kafka.listConsumerGroupOffsets(s.readsAs()).partitionsToOffsetAndMetadata().get().entrySet())
                     if (e.getValue() != null && ends.containsKey(e.getKey())) n += Math.max(0, ends.get(e.getKey()).offset() - e.getValue().offset());
                 out.put(s.name(), n);
             }
@@ -241,14 +246,14 @@ public class Eyes {
     }
 
     String guideTitles() {
-        try (var files = Files.list(Path.of("guides"))) {
+        try (var files = Files.list(Path.of(shop.guides()))) {
             var out = new ArrayList<String>();
             for (var f : files.filter(f -> f.toString().endsWith(".md")).sorted().toList()) out.add("- " + Files.readAllLines(f).getFirst().replaceFirst("^#\\s*", ""));
             return String.join("\n", out);
         } catch (IOException e) { return "none"; }
     }
     String guides(String words) {
-        try (var files = Files.list(Path.of("guides"))) {
+        try (var files = Files.list(Path.of(shop.guides()))) {
             var wanted = List.of(String.valueOf(words).toLowerCase(Locale.ROOT).split("\\W+"));
             record Hit(long score, String text) {}
             return files.filter(f -> f.toString().endsWith(".md")).map(f -> {

@@ -1,16 +1,15 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Break the shop</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
-<body><header><strong>Break the shop</strong><a href="http://localhost:8200">Open Unstuck</a></header>
-<main><h1>Break it</h1><p class="lead">A small online shop runs on this computer. Everything you do here really happens to it. Unstuck cannot see this page.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Break it</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body><header><strong>Break it</strong><a href="http://localhost:8200">Open Unstuck</a></header>
+<main><h1>Break it</h1><p class="lead"><span id="about">A business</span> runs on this computer. Everything you do here really happens to it. Unstuck cannot see this page.</p>
 <div class="card" id="state" aria-live="polite"></div>
-<div class="row"><button class="go" data-break="surprise">Surprise me</button><button class="go soft" data-do="order">Place an order</button><button class="go soft" id="customers">Customers</button><button class="go soft" data-do="fresh">Start fresh</button></div>
+<div class="row"><button class="go" data-break="surprise">Surprise me</button><button class="go soft" data-do="order" id="buy">Order</button><button class="go soft" id="customers">Customers</button><button class="go soft" data-do="fresh">Start fresh</button></div>
 <h2>Failures nobody told Unstuck about</h2><div class="kinds" id="new"></div>
 <h2>Failures it has a rule or guide for</h2><div class="kinds" id="known"></div>
 <h2>Break it your own way</h2>
 <div class="card"><h3>Crash a program</h3><div class="row" id="stops"></div></div>
-<div class="card"><h3>Change any data</h3><p class="quiet small">Tables: orders.orders, payments.payments, shipping.stock, shipping.parcels. For example: delete from shipping.stock where item = 'lamp'</p><label for="sql">SQL</label><textarea id="sql" spellcheck="false"></textarea><div class="row"><button class="go" data-do="sql">Run</button></div><pre id="rows" hidden tabindex="0"></pre></div>
-<div class="card"><h3>Change the settings of payments</h3><label for="settings">Settings</label><textarea id="settings" spellcheck="false">bank_address=http://localhost:8214
-bank_timeout_ms=1</textarea><div class="row"><button class="go" data-do="settings/payments">Save and restart</button></div></div>
+<div class="card"><h3>Change any data</h3><p class="quiet small">Tables: <span id="tables"></span>. For example: <span id="example"></span></p><label for="sql">SQL</label><textarea id="sql" spellcheck="false"></textarea><div class="row"><button class="go" data-do="sql">Run</button></div><pre id="rows" hidden tabindex="0"></pre></div>
+<div class="card"><h3>Change the settings of payments</h3><label for="settings">Settings</label><textarea id="settings" spellcheck="false"></textarea><div class="row"><button class="go" data-do="settings/payments">Save and restart</button></div></div>
 <details><summary>Show what was broken</summary><ul id="did"></ul></details></main><div id="say" role="status" aria-live="polite"></div>
 <script type="module">
 const $ = id => document.getElementById(id), safe = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -18,8 +17,9 @@ let timer; const say = s => { $('say').textContent = s; clearTimeout(timer); tim
 const act = async (p, b = {}) => { const r = await fetch('/do/' + p, { method: 'POST', headers: { 'X-Unstuck': '1' }, body: JSON.stringify(b) }), j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
 let s;
 async function draw() {
-  try { s = await (await fetch('/state')).json(); } catch { $('state').textContent = 'The shop is closed. Run ./start.sh'; return; }
+  try { s = await (await fetch('/state')).json(); } catch { $('state').textContent = 'Nothing is running. Run ./start.sh'; return; }
   $('state').innerHTML = Object.entries(s.services).map(([n, up]) => `<span style="margin-right:18px;display:inline-block"><span class="dot ${up ? '' : 'off'}"></span>${n} ${up ? 'runs' : 'has stopped'}</span>`).join('');
+  if (!$('tables').textContent) { const w = s.words; $('about').textContent = w.about; $('buy').textContent = w.buy; $('tables').textContent = w.tables; $('example').textContent = w.example; $('settings').value = s.settings.trim(); }
   $('customers').textContent = s.customers ? 'Send customers home' : 'Let customers in';
   $('did').innerHTML = s.did.map(d => `<li>${safe(d)}</li>`).join('') || '<li>Nothing yet</li>';
   if (!$('new').children.length) for (const k of s.kinds) $(k.known ? 'known' : 'new').insertAdjacentHTML('beforeend', `<button data-break="${k.id}">${safe(k.title)}</button>`);
@@ -29,9 +29,9 @@ document.body.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   b.disabled = true; say('Working…');
   try {
-    if (b.dataset.break) { const r = await act('break/' + b.dataset.break); say('Broken. Order ' + r.orders.join(' and ') + ' will show up as stuck in about 15 seconds.'); }
-    else if (b.id === 'customers') { await act('customers', { on: !s.customers }); say(s.customers ? 'The customers went home.' : 'A customer orders every four seconds.'); }
-    else { const p = b.dataset.do, r = await act(p, p === 'sql' ? { sql: $('sql').value } : p.startsWith('settings') ? { text: $('settings').value } : {}); if (p === 'sql') { $('rows').hidden = false; $('rows').textContent = r.rows.map(x => JSON.stringify(x)).join('\n') || 'No rows'; } say(p === 'order' ? 'Order ' + r.order + ' placed.' : 'Done.'); }
+    if (b.dataset.break) { const r = await act('break/' + b.dataset.break); say('Broken. ' + r.orders.join(' and ') + ' will show up as stuck in about 15 seconds.'); }
+    else if (b.id === 'customers') { await act('customers', { on: !s.customers }); say(s.customers ? 'The customers went home.' : 'Somebody buys every four seconds.'); }
+    else { const p = b.dataset.do, r = await act(p, p === 'sql' ? { sql: $('sql').value } : p.startsWith('settings') ? { text: $('settings').value } : {}); if (p === 'sql') { $('rows').hidden = false; $('rows').textContent = r.rows.map(x => JSON.stringify(x)).join('\n') || 'No rows'; } say(p === 'order' ? r.order + ' was bought.' : 'Done.'); }
   } catch (x) { say(x.message); }
   b.disabled = false; draw();
 });

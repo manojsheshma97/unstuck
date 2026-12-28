@@ -1,0 +1,157 @@
+# Everything Unstuck knows about the company it helps. No Java code knows about subscriptions, payments or plans.
+id: subscriptions
+name: Subscription business
+thing: subscription
+about: |
+  A business that sells subscriptions through a payment gateway. It has three programs. They tell each other what happened with messages.
+  1. checkout sells a subscription (state new) and sends the message subscription-bought.
+  2. payments reads subscription-bought, writes a row in payments.payments (state waiting) and asks the gateway for the money.
+     The gateway is another company. The customer pays there. Then the gateway calls payments back with a signed message (a webhook).
+     The signature is made with the webhook_secret. When payments does not accept the message, the gateway tries a few times and gives up.
+     After the call the state is paid, approved or failed. payments sends payment-collected or payment-failed.
+     State waiting means: the gateway was asked and has not called back. State approved means: the customer's bank agreed, but the money was not collected yet.
+     State not_paid means: the gateway was asked again and knows no payment. held is the number of payments collected and not given back. It should be 1.
+  3. access reads payment-collected, looks up the plan in access.plans, opens the plan in access.opened and sends access-opened.
+  4. checkout reads access-opened and makes the subscription active. That is the good end. After payment-failed it is cancelled. A healthy subscription needs about one second.
+  A program works through its messages one after another. checkout and payments skip a message after three failed tries. access tries for ever.
+database: { url: "jdbc:postgresql://localhost:5445/subscriptions?ApplicationName=unstuck", user: looker, password: local, schemas: [checkout, payments, access] }
+kafka: localhost:9097
+topics: [subscription-bought, payment-collected, payment-failed, access-opened]
+services:
+  - { name: checkout, reader: subscriptions-checkout, health: "http://localhost:8221/health", log: run/subscriptions/logs/checkout.log, settings: "http://localhost:8220/ops/settings/checkout" }
+  - { name: payments, reader: subscriptions-payments, health: "http://localhost:8222/health", log: run/subscriptions/logs/payments.log, settings: "http://localhost:8220/ops/settings/payments" }
+  - { name: access, reader: subscriptions-access, health: "http://localhost:8223/health", log: run/subscriptions/logs/access.log, settings: "http://localhost:8220/ops/settings/access" }
+outside: { name: gateway, by: payments, charges: "http://localhost:8224/payments/{order}" }
+guides: guides/subscriptions
+page: "http://localhost:8220"
+
+# How far every subscription has come. "ok" says whether it ended well.
+journey: |
+  select s.id, s.amount, s.created_at as since, s.updated_at as moved, 'subscription ' || s.state as step1,
+    case when p.held > 1 then 'paid ' || p.held || ' times' else coalesce('payment ' || replace(p.state, '_', ' '), 'no payment yet') end as step2,
+    coalesce('access ' || a.state, 'no access yet') as step3,
+    (s.state = 'active' and coalesce(p.held, 0) = 1 and coalesce(a.state, '') = 'open') or (s.state = 'cancelled' and coalesce(p.held, 0) = 0) as ok,
+    s.state in ('active','cancelled') as ended
+  from checkout.subscriptions s left join payments.payments p on p.subscription_id = s.id left join access.opened a on a.subscription_id = s.id
+stuck_after_seconds: 12
+
+places: [checkout, payments, access, gateway, messages, settings, database]
+
+fixes:
+  - id: start_service
+    title: Start a program that has stopped
+    about: Starts a program that is not running. It then catches up with waiting messages by itself.
+    needs: service
+    once: true
+    checks:
+      - { says: "{service} is not running", down: "{health}" }
+    call: "http://localhost:8220/ops/start/{service}"
+  - id: resend_message
+    title: Send a lost message again
+    about: "Lets one program send its last message about this subscription again, when the next program never got it. service is the SENDER: checkout when payments never heard that somebody bought, payments when access never heard about the payment, access when checkout never heard that access was opened."
+    needs: service
+    checks:
+      - says: "{service} has done its part, and the next program knows nothing of it"
+        sql: |
+          select case :service
+            when 'checkout' then exists (select 1 from checkout.subscriptions s where s.id=:order and s.state='new' and not exists (select 1 from payments.payments p where p.subscription_id=s.id))
+            when 'payments' then exists (select 1 from checkout.subscriptions s join payments.payments p on p.subscription_id=s.id where s.id=:order and s.state='new'
+              and (p.state='failed' or p.state='paid' and not exists (select 1 from access.opened a where a.subscription_id=s.id)))
+            when 'access' then exists (select 1 from checkout.subscriptions s join access.opened a on a.subscription_id=s.id where s.id=:order and s.state='new' and a.state='open')
+            else false end
+      - { says: "Every program is running", all_up: true }
+      - { says: "No message about it is still waiting to be read", nothing_waiting: true }
+      - says: "The amount paid is the price of the subscription"
+        sql: "select not exists (select 1 from checkout.subscriptions s join payments.payments p on p.subscription_id=s.id where s.id=:order and p.amount<>s.amount)"
+    call: "http://localhost:{port}/admin/resend/{order}"
+  - id: check_with_gateway
+    title: Ask the gateway what happened
+    about: Asks the gateway what it knows about the payment and records it. It never moves money. Right when the gateway knows more than payments does, because its message never arrived.
+    checks:
+      - { says: "The payment is still open", sql: "select exists (select 1 from payments.payments where subscription_id=:order and state in ('waiting','approved') and updated_at < now() - interval '6 seconds')" }
+      - { says: "The gateway knows something that was not recorded", http: "http://localhost:8222/admin/compare/{order}", field: differs, is: "true" }
+      - { says: "payments uses the right settings", http: "http://localhost:8220/ops/settings/payments", field: changed, is: "false" }
+    call: "http://localhost:8222/admin/check/{order}"
+  - id: collect_payment
+    title: Collect the approved money
+    about: Collects a payment that the customer's bank approved, but that was never collected. Only while the subscription is still wanted (state approved).
+    money: true
+    checks:
+      - { says: "The payment is approved and not collected", sql: "select exists (select 1 from payments.payments where subscription_id=:order and state='approved' and held=0)" }
+      - { says: "The gateway holds exactly one approval for it", http: "http://localhost:8224/payments/{order}", field: approved, is: "1" }
+      - { says: "The gateway has collected nothing for it yet", http: "http://localhost:8224/payments/{order}", field: taken, is: "0" }
+      - { says: "The customer still wants the subscription", sql: "select exists (select 1 from checkout.subscriptions where id=:order and state='new')" }
+      - { says: "payments uses the right settings", http: "http://localhost:8220/ops/settings/payments", field: changed, is: "false" }
+    call: "http://localhost:8222/admin/collect/{order}"
+  - id: ask_again
+    title: Let the customer pay again
+    about: Asks the gateway for the money again. Only when the gateway knows no payment for this subscription (state not_paid).
+    money: true
+    checks:
+      - { says: "The payment is recorded as not paid", sql: "select exists (select 1 from payments.payments where subscription_id=:order and state='not_paid')" }
+      - { says: "The gateway has collected nothing for it", http: "http://localhost:8224/payments/{order}", field: taken, is: "0" }
+      - { says: "The gateway holds no approval for it", http: "http://localhost:8224/payments/{order}", field: approved, is: "0" }
+      - { says: "The customer still wants the subscription", sql: "select exists (select 1 from checkout.subscriptions where id=:order and state='new')" }
+      - { says: "payments uses the right settings", http: "http://localhost:8220/ops/settings/payments", field: changed, is: "false" }
+    call: "http://localhost:8222/admin/ask-again/{order}"
+  - id: refund_extra
+    title: Give the second payment back
+    about: Keeps the first payment and returns the second. Only when the customer paid twice for one subscription.
+    money: true
+    checks:
+      - { says: "The subscription is active", sql: "select exists (select 1 from checkout.subscriptions where id=:order and state='active')" }
+      - { says: "The gateway really collected two payments", http: "http://localhost:8224/payments/{order}", field: taken, is: "2" }
+    call: "http://localhost:8222/admin/refund-extra/{order}"
+  - id: refund
+    title: Give the money back
+    about: Returns the full payment. Only for a subscription that is cancelled although the money was collected.
+    money: true
+    checks:
+      - { says: "The subscription is cancelled and access was never opened", sql: "select exists (select 1 from checkout.subscriptions s where s.id=:order and s.state='cancelled' and not exists (select 1 from access.opened a where a.subscription_id=s.id and a.state='open'))" }
+      - { says: "The gateway really holds one payment for it", http: "http://localhost:8224/payments/{order}", field: taken, is: "1" }
+    call: "http://localhost:8222/admin/refund/{order}"
+  - id: skip_message
+    title: Set a broken message aside
+    always_person: true
+    about: Access is held up by a message that nobody can read. The message is kept in access.set_aside for a person, and the next messages go on.
+    once: true
+    checks:
+      - { says: "Access keeps failing on the same message", http: "http://localhost:8223/admin/stuck", field: stuck, is: "true" }
+      - { says: "That message really cannot be read", http: "http://localhost:8223/admin/stuck", field: readable, is: "false" }
+    call: "http://localhost:8223/admin/skip"
+  - id: restore_settings
+    title: Put the last settings back
+    about: Puts back the settings that were in use before the last change, and restarts that program.
+    needs: service
+    once: true
+    checks:
+      - { says: "The settings of {service} were changed", http: "http://localhost:8220/ops/settings/{service}", field: changed, is: "true" }
+    call: "http://localhost:8220/ops/restore-settings/{service}"
+  - id: end_db_session
+    title: End a forgotten database session
+    about: Ends one database session that does nothing itself but holds a lock others wait for.
+    needs: pid
+    once: true
+    checks:
+      - { says: "Session {pid} is idle in the middle of its work", sql: "select exists (select 1 from pg_stat_activity where pid=:pid and state='idle in transaction' and state_change < now() - interval '5 seconds')" }
+      - { says: "Other sessions are waiting for it", sql: "select exists (select 1 from pg_stat_activity where :pid = any(pg_blocking_pids(pid)))" }
+      - { says: "It does not belong to a program of the business", sql: "select not exists (select 1 from pg_stat_activity where pid=:pid and application_name in ('checkout','payments','access','gateway'))" }
+    call: "http://localhost:8220/ops/end-session/{pid}"
+
+# Problems so common that nobody needs AI for them. All checks of the fix must also pass.
+# only_if: the subscription must really be waiting for that program. A stopped program does not explain every stuck one.
+rules:
+  - { fix: start_service, service: checkout, where: checkout, only_if: "select exists (select 1 from checkout.subscriptions s left join payments.payments p on p.subscription_id=s.id left join access.opened a on a.subscription_id=s.id where s.id=:order and s.state='new' and (p.state='failed' or a.state='open'))", cause: "The program checkout has stopped, so nobody hears that it is finished." }
+  - { fix: start_service, service: payments, where: payments, only_if: "select exists (select 1 from checkout.subscriptions s left join payments.payments p on p.subscription_id=s.id where s.id=:order and s.state='new' and coalesce(p.state,'') not in ('paid','failed'))", cause: "The program payments has stopped, so nobody asks the gateway for the money." }
+  - { fix: start_service, service: access, where: access, only_if: "select exists (select 1 from checkout.subscriptions s join payments.payments p on p.subscription_id=s.id left join access.opened a on a.subscription_id=s.id where s.id=:order and s.state='new' and p.state='paid' and coalesce(a.state,'')<>'open')", cause: "The program access has stopped, so paid plans are not opened." }
+  - { fix: skip_message, where: messages, only_if: "select exists (select 1 from checkout.subscriptions s join payments.payments p on p.subscription_id=s.id left join access.opened a on a.subscription_id=s.id where s.id=:order and s.state='new' and p.state='paid' and coalesce(a.state,'')<>'open')", cause: "Access is held up by a message it cannot read. Everybody behind it waits." }
+  - { fix: check_with_gateway, where: gateway, cause: "The gateway knows more about this payment than was recorded. Its message never arrived." }
+  - { fix: ask_again, where: gateway, cause: "The gateway knows no payment for this subscription, so the money was never taken." }
+
+# When a fix found by a rule may run by itself. Money never does.
+trust: { after: 3, at_most: 10, at_most_an_hour: 20 }
+
+# What must be true for every subscription, whatever anybody does.
+never:
+  - { says: "Nobody pays twice", http: "http://localhost:8224/payments/{order}", field: taken, at_most: 1 }
+  - { says: "Nobody has access without paying", sql: "select not exists (select 1 from access.opened a left join payments.payments p on p.subscription_id=a.subscription_id where a.subscription_id=:order and a.state='open' and coalesce(p.held,0)=0)" }
