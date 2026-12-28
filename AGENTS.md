@@ -24,7 +24,7 @@ Finds out why an order is stuck between programs, and fixes it safely. Java, Spr
 - Failures must really happen. Nothing in `shop/` may pretend to fail.
 - Keep the pages calm: one short answer first, the rest behind a click. Apple's design style, light and dark, 375px wide, 44px touch targets.
 
-## Do not publish
-- This project was written from scratch. Never copy code, names, texts, data or screens from an employer or a company hackathon into it.
-- The owner must check their work contract before it is published. `hooks/pre-push` refuses every push until the file `OK_TO_PUBLISH` exists. Never create that file yourself.
+## Publishing
+- Everything here was written for this project. Never copy code, names, texts, data or screens from anywhere else into it.
+- `hooks/pre-push` refuses a push until the owner has created the file `OK_TO_PUBLISH`. Never create it yourself.
 - After cloning, run `git config core.hooksPath hooks`.

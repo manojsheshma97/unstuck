@@ -79,11 +79,6 @@ mvn test -Dskipped= -Dgroups=live
 
 `shop.yml` describes the shop: its programs, how an order travels, the fixes and what must be true for each. The Java code of Unstuck knows nothing about orders or payments. Another system needs another file. That was not tried yet.
 
-## Before publishing
+## Checks before a push
 
-A push is refused until two things are done:
-
-1. The owner has checked their work contract for rules about side projects, and then runs `touch OK_TO_PUBLISH`.
-2. `./hooks/words` finds no private words. They are listed in `private-words.txt`, which stays on this computer.
-
-After cloning, turn the check on with `git config core.hooksPath hooks`.
+After cloning, run `git config core.hooksPath hooks`. A push then needs a file named `OK_TO_PUBLISH`, and `./hooks/words` must find none of the words in `private-words.txt`. Both files stay on your computer.

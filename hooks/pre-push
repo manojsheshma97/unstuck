@@ -2,7 +2,7 @@
 # Stops every push until the owner has decided that this project may be published. See "Before publishing" in README.md.
 cd "$(git rev-parse --show-toplevel)" || exit 1
 if [ ! -f OK_TO_PUBLISH ]; then
-  echo "Not pushed. First check your work contract, then run: touch OK_TO_PUBLISH"
+  echo "Not pushed. The owner allows it with: touch OK_TO_PUBLISH"
   exit 1
 fi
 exec ./hooks/words
