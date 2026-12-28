@@ -64,7 +64,7 @@ class LiveTest {
         notebook.rejected("x", List.of("A0"), no, "a person", "starts the count again");
         assertThrows(IllegalStateException.class, () -> trust.change("check_with_bank", true, "a person"));
         for (var money : List.of("refund", "charge_again", "skip_message")) assertThrows(IllegalStateException.class, () -> trust.change(money, true, "a person"), money);
-        for (int i = 0; i < 3; i++) notebook.fixed(plan, new Notebook.Decision(java.util.UUID.randomUUID().toString(), "a person", "person", null, 1), List.of(), "fixed");
+        for (int i = 0; i < 3; i++) notebook.fixed(plan, new Notebook.Decision(java.util.UUID.randomUUID().toString(), "a person", "person", null, 1, null), List.of(), "fixed");
         notebook.pause(false, "a person");
         String id = broken("bank-late");
         assertEquals(java.util.Map.of(), automatic.once(), "earned, but nobody allowed it");
@@ -103,6 +103,41 @@ class LiveTest {
             var r = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + p + (p == port ? "/api/fix" : "/do/sql"))).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString());
             assertTrue(r.statusCode() == 403 || r.statusCode() == 400, p + " answered " + r.statusCode());
         }
+    }
+    @Test void whatWorkedBeforeIsOfferedButNeverRunsByItself() throws Exception {
+        String first = broken("cancelled-after-paying"), key = "order cancelled · payment taken · no parcel yet";
+        var found = new Answer("ai", "It was cancelled by hand.", "orders", "refund", null, null, null, "high", List.of(), List.of(), 1);
+        notebook.rejected(key, List.of("A0"), found, "a person", "forget earlier runs of this test");
+        assertNull(cases.find(key).answer(), "nobody has seen this yet");
+        assertEquals("fixed", fixes.run(fixes.plan("refund", first, null, null), new Notebook.Decision(java.util.UUID.randomUUID().toString(), "a person", "person", found, 1, key)).ended());
+        String second = broken("cancelled-after-paying");
+        var a = cases.find(key).answer();
+        assertEquals("memory", a.by()); assertEquals("refund", a.fix()); assertEquals(first, a.person());
+        assertEquals(java.util.Map.of(), automatic.once());
+        assertEquals("fixed", cases.fix(key, "refund", List.of(second), "a person").getFirst().ended());
+        String third = broken("cancelled-after-paying");
+        cases.reject(key, "a person", "Not this time.");
+        assertNull(cases.find(key).answer(), "one no and it is forgotten");
+        fixes.run(fixes.plan("refund", third, null, null), "test");
+    }
+    @Test void aBigFailureHidesNoOtherAndIsRepairedAtOnce() throws Exception {
+        String other = broken("cancelled-after-paying");
+        Speed.stuck("L", 700);
+        var groups = eyes.groups();
+        assertTrue(groups.stream().anyMatch(g -> g.count() == 700 && g.orders().size() == Eyes.MOST_ORDERS && g.amount() == 700 * 500), "all are counted");
+        assertTrue(groups.stream().flatMap(g -> g.orders().stream()).anyMatch(o -> o.id().equals(other)), "the single order is still seen");
+        var c = cases.all().stream().filter(x -> x.count() == 700).findFirst().orElseThrow();
+        var some = c.orders().subList(0, 60).stream().map(Eyes.Order::id).toList();
+        assertTrue(cases.fix(c.key(), "check_with_bank", some, "test").stream().allMatch(d -> d.ended().equals("fixed")));
+        for (var id : some) assertEquals(1, eyes.get("http://localhost:8214/charges/" + id).get("taken").asInt(), id);
+        fixes.run(fixes.plan("refund", other, null, null), "test");
+        Speed.sql("delete from orders.orders where id like 'L%'"); Speed.sql("delete from payments.payments where order_id like 'L%'");
+    }
+    @Test void aFixInterruptedByACrashIsNotForgotten() {
+        var plan = new Fixes.Plan("restore_settings", "", false, "A1", java.util.Map.of(), List.of());
+        notebook.begin(plan, new Notebook.Decision("crash", "a person", "person", null, 1, null));
+        new Notebook(new tools.jackson.databind.json.JsonMapper(), "live_test"); // starts again
+        assertEquals("unknown", notebook.outcomes("restore_settings").getFirst().ended());
     }
     @Test void aFixNeedsANameAndTheSuggestionThatWasShown() throws Exception {
         assertThrows(IllegalArgumentException.class, () -> cases.fix("x", "refund", List.of(), " "));

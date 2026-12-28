@@ -1,20 +1,20 @@
 package dev.unstuck.app;
 
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.stereotype.Component;
 
 /** Orders that stopped at the same point are one case, because they probably have one cause. */
 @Component
 public class Cases {
-    public record Case(String key, List<String> steps, List<Eyes.Order> orders, long amount, Instant since, Answer answer, Notebook.No no, List<Answer.Step> looking) {}
+    public record Case(String key, List<String> steps, List<Eyes.Order> orders, int count, long amount, Instant since, Answer answer, Notebook.No no, List<Answer.Step> looking) {}
 
+    private static final int AT_ONCE = 6;
     private final Eyes eyes;
     private final Rules rules;
     private final Investigator ai;
@@ -28,15 +28,19 @@ public class Cases {
     Cases(Eyes eyes, Rules rules, Investigator ai, Fixes fixes, Shop shop, Notebook notebook) { this.eyes = eyes; this.rules = rules; this.ai = ai; this.fixes = fixes; this.shop = shop; this.notebook = notebook; }
 
     List<Case> all() {
-        var groups = new LinkedHashMap<String, List<Eyes.Order>>();
-        for (var o : eyes.unfinished()) groups.computeIfAbsent(String.join(" · ", o.steps()), k -> new ArrayList<>()).add(o);
-        return groups.entrySet().stream().map(e -> {
-            var orders = e.getValue();
-            var first = orders.getFirst();
+        return eyes.groups().stream().map(g -> {
+            String key = String.join(" · ", g.steps());
+            var first = g.orders().getFirst();
             Answer a = null;
-            if (!looking.containsKey(e.getKey())) { a = rules.look(first.id()); if (a == null) a = notebook.about(e.getKey(), first.id()); }
-            return new Case(e.getKey(), first.steps(), orders, orders.stream().mapToLong(Eyes.Order::amount).sum(), first.moved(), a, a == null ? null : notebook.no(e.getKey(), first.id(), a), looking.get(e.getKey()));
+            if (!looking.containsKey(key)) { a = rules.look(first.id()); if (a == null) a = notebook.about(key, first.id()); if (a == null) a = remembered(key, first.id()); }
+            return new Case(key, g.steps(), g.orders(), g.count(), g.amount(), first.moved(), a, a == null ? null : notebook.no(key, first.id(), a), looking.get(key));
         }).sorted((a, b) -> Long.compare(b.amount, a.amount)).toList();
+    }
+    /** What worked the last time. It is offered only while all its checks are true, and a person always decides. */
+    private Answer remembered(String key, String order) {
+        var w = notebook.worked(key);
+        if (w == null || shop.fix(w.fix()) == null || "pid".equals(shop.fix(w.fix()).needs()) || !fixes.plan(w.fix(), order, w.service(), null).safe()) return null;
+        return new Answer("memory", w.cause(), null, w.fix(), w.service(), null, w.order(), "medium", List.of(), List.of(), 0);
     }
     Case find(String key) { return all().stream().filter(c -> c.key.equals(key)).findFirst().orElseThrow(() -> new IllegalArgumentException("This is no longer stuck.")); }
     String busy() { return busy.get(); }
@@ -70,13 +74,39 @@ public class Cases {
         if (by == null || by.isBlank() || by.length() > 60) throw new IllegalArgumentException("Who approves this?");
         var c = find(key);
         if (c.answer == null || !String.valueOf(c.answer.fix()).equals(fix)) throw new IllegalStateException("The suggestion has changed. Look again.");
-        var plans = plans(c).stream().filter(p -> orders.contains(p.order())).toList();
+        var wanted = new java.util.HashSet<>(orders);
+        var plans = (shop.fix(fix).once() ? c.orders.subList(0, 1) : c.orders).stream().filter(o -> wanted.contains(o.id())).map(o -> fixes.unchecked(fix, o.id(), c.answer.service(), c.answer.pid())).toList();
         if (plans.isEmpty()) throw new IllegalStateException("These orders are no longer stuck.");
         return run(c, plans, by.strip(), "person");
     }
     List<Fixes.Done> run(Case c, List<Fixes.Plan> plans, String by, String how) {
-        var decision = new Notebook.Decision(java.util.UUID.randomUUID().toString(), by, how, c.answer, java.time.Duration.between(c.since, Instant.now()).toSeconds());
-        return plans.stream().map(p -> fixes.run(p, decision)).toList();
+        var decision = new Notebook.Decision(java.util.UUID.randomUUID().toString(), by, how, c.answer, java.time.Duration.between(c.since, Instant.now()).toSeconds(), c.key);
+        var progress = new Progress(new AtomicInteger(), plans.size());
+        if (running.putIfAbsent(c.key, progress) != null) throw new IllegalStateException("This is already being repaired.");
+        try { return carefully(plans, p -> { var d = fixes.run(p, decision); progress.done.incrementAndGet(); return d; }); }
+        finally { running.remove(c.key); }
+    }
+    record Progress(AtomicInteger done, int of) {}
+    private final Map<String, Progress> running = new ConcurrentHashMap<>();
+    Progress running(String key) { return running.get(key); }
+
+    /** One order first. Only when that worked the rest follows, several at a time. The first that goes wrong stops all that have not begun. */
+    static List<Fixes.Done> carefully(List<Fixes.Plan> plans, java.util.function.Function<Fixes.Plan, Fixes.Done> run) {
+        var stop = new AtomicReference<String>();
+        var next = new AtomicInteger();
+        var out = new Fixes.Done[plans.size()];
+        java.util.function.IntConsumer one = i -> {
+            var p = plans.get(i);
+            if (stop.get() != null) { out[i] = new Fixes.Done(p.order(), "stopped", List.of("Not tried, because it did not help " + stop.get() + ".")); return; }
+            try { out[i] = run.apply(p); } catch (RuntimeException e) { out[i] = new Fixes.Done(p.order(), "failed", List.of("The fix did not work: " + e.getMessage())); }
+            if (List.of("same", "failed").contains(out[i].ended())) stop.compareAndSet(null, p.order());
+        };
+        boolean worked = false;
+        while (!worked && next.get() < plans.size()) { int i = next.getAndIncrement(); one.accept(i); worked = List.of("fixed", "moved").contains(out[i].ended()); }
+        try (var many = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int t = 0; t < AT_ONCE; t++) many.submit(() -> { for (int i; (i = next.getAndIncrement()) < plans.size(); ) one.accept(i); });
+        }
+        return List.of(out);
     }
 
     /** A person says no. The suggestion stays visible, but nothing automatic follows it any more. */

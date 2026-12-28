@@ -10,6 +10,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,19 +25,26 @@ public class Fixes {
         boolean safe() { return !checks.isEmpty() && checks.stream().allMatch(Checked::ok); }
         List<String> against() { return checks.stream().filter(c -> !c.ok).map(Checked::says).toList(); }
     }
-    /** ended: fixed (the order ended well), moved (it got further), same, refused (a check said no), failed. */
+    /** ended: fixed (the order ended well), moved (it got further), same, refused (a check said no), failed, stopped (not tried, because another one failed). */
     public record Done(String order, String ended, List<String> log) {}
 
     private final Shop shop;
     private final Eyes eyes;
     private final Notebook notebook;
     private final HttpClient http = HttpClient.newHttpClient();
-    private final ReentrantLock one = new ReentrantLock();
+    /** Fixes of different orders may run at the same time. A fix of the whole shop, such as a restart, runs alone. */
+    private final ReentrantReadWriteLock whole = new ReentrantReadWriteLock();
+    private final ReentrantLock[] orders = Stream.generate(ReentrantLock::new).limit(64).toArray(ReentrantLock[]::new);
 
     Fixes(Shop shop, Eyes eyes, Notebook notebook) { this.shop = shop; this.eyes = eyes; this.notebook = notebook; }
 
     /** Looks whether a fix is allowed now. Changes nothing. */
     Plan plan(String id, String order, String service, Integer pid) {
+        var p = unchecked(id, order, service, pid);
+        return new Plan(id, p.title, p.money, order, p.params, shop.fix(id).checks().stream().map(c -> new Checked(fill(c.says(), p.params), holds(c, p.params))).toList());
+    }
+    /** A plan without checks is never safe. It only says what to check and run later. */
+    Plan unchecked(String id, String order, String service, Integer pid) {
         var fix = shop.fix(id);
         if (fix == null) throw new IllegalArgumentException("There is no fix " + id + ".");
         if (order == null || !order.matches("[A-Za-z0-9-]{1,40}")) throw new IllegalArgumentException("Which order?");
@@ -51,7 +60,7 @@ public class Fixes {
             if (pid == null) throw new IllegalArgumentException(id + " needs the pid of a database session.");
             p.put("pid", pid);
         }
-        return new Plan(id, fix.title(), fix.money(), order, p, fix.checks().stream().map(c -> new Checked(fill(c.says(), p), holds(c, p))).toList());
+        return new Plan(id, fix.title(), fix.money(), order, p, List.of());
     }
 
     /** Every fix there is, with what speaks against it now. For a fix with a choice, the choice that comes closest. */
@@ -69,9 +78,13 @@ public class Fixes {
     }
 
     /** Runs an approved fix for one order. The checks are made again, because the world may have changed since the approval. */
-    Done run(Plan asked, String by) { return run(asked, new Notebook.Decision(java.util.UUID.randomUUID().toString(), by, "person", null, 0)); }
+    Done run(Plan asked, String by) { return run(asked, new Notebook.Decision(java.util.UUID.randomUUID().toString(), by, "person", null, 0, null)); }
     Done run(Plan asked, Notebook.Decision decision) {
-        one.lock();
+        var alone = shop.fix(asked.fix).once() ? whole.writeLock() : whole.readLock();
+        var mine = orders[Math.floorMod(asked.order.hashCode(), orders.length)];
+        alone.lock();
+        mine.lock();
+        Long note = null;
         var log = new ArrayList<String>();
         String ended;
         try {
@@ -80,26 +93,30 @@ public class Fixes {
             for (var c : now.checks) log.add((c.ok ? "Checked: " : "Not true: ") + c.says);
             if (!now.safe()) { log.add("Nothing was changed."); ended = "refused"; }
             else {
+                var wrong = broken(asked.order);
+                note = notebook.begin(asked, decision); // written down first, so that a crash cannot hide what was done
                 var r = http.send(HttpRequest.newBuilder(URI.create(fill(shop.fix(asked.fix).call(), now.params))).header("X-Unstuck", "1").timeout(Duration.ofSeconds(30))
                         .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
                 if (r.statusCode() != 200) { log.add("The fix did not work: " + r.body()); ended = "failed"; }
                 else {
                     log.add("Done: " + asked.title);
-                    ended = watch(before, asked.order, log);
+                    ended = watch(before, wrong, asked.order, log);
                 }
             }
         } catch (Exception e) { log.add("The fix did not work: " + e.getMessage()); ended = "failed"; }
-        finally { one.unlock(); }
-        notebook.fixed(asked, decision, log, ended);
+        finally { mine.unlock(); alone.unlock(); }
+        notebook.end(note == null ? notebook.begin(asked, decision) : note, asked, decision, log, ended);
         return new Done(asked.order, ended, log);
     }
 
-    private String watch(Eyes.Order before, String id, List<String> log) throws InterruptedException {
+    private String watch(Eyes.Order before, List<String> wrong, String id, List<String> log) throws InterruptedException {
         var now = eyes.order(id);
-        for (int i = 0; i < 40 && now != null && !now.ok(); i++) { Thread.sleep(300); now = eyes.order(id); }
+        for (int i = 0; i < 120 && now != null && !now.ok(); i++) { Thread.sleep(100); now = eyes.order(id); }
         if (now == null) return "failed";
-        for (var broken : broken(id)) log.add("Warning, no longer true: " + broken);
+        var harm = broken(id).stream().filter(b -> !wrong.contains(b)).toList();
+        for (var broken : harm) log.add("Warning, no longer true: " + broken);
         log.add("Now: " + String.join(", ", now.steps()));
+        if (!harm.isEmpty()) return "failed";
         return now.ok() ? "fixed" : before != null && !now.steps().equals(before.steps()) ? "moved" : "same";
     }
 

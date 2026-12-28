@@ -1,5 +1,5 @@
 import { api, safe } from './app.js';
-const words = { fixed: ['Fixed', 'good'], moved: ['Moved on', ''], partly: ['Partly fixed', ''], same: ['No change yet', ''], refused: ['A check said no', ''], failed: ['Failed', 'bad'] };
+const words = { fixed: ['Fixed', 'good'], moved: ['Moved on', ''], partly: ['Partly fixed', ''], same: ['No change yet', ''], refused: ['A check said no', ''], failed: ['Failed', 'bad'], unknown: ['Interrupted', 'bad'], started: ['Running', ''] };
 const span = s => s == null ? 'None yet' : s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h';
 const many = o => { const l = o.split(', '); return l.length > 3 ? l.length + ' orders' : o; };
 
@@ -11,7 +11,7 @@ function line(d, titles) {
   return `<div class="step"><h3>${safe(fix)} <span class="${tone} small">${word}</span></h3>
     <p class="quiet small">${safe(many(d.orders))} · ${d.how === 'automatic' ? 'By itself' : (no ? 'Rejected by ' : 'Approved by ') + safe(d.by)} · ${safe(d.at.slice(0, 16))}</p>
     ${no ? `<p>${safe(d.ended.slice(10))}</p>` : ''}
-    ${d.cause || log.length ? `<details data-id="log${safe(d.at + d.orders + d.ended)}"><summary>Why</summary>${d.cause ? `<p>${safe(d.cause)}</p><p class="quiet small">Found by ${d.found_by === 'rule' ? 'a rule' : 'the AI'}</p>` : ''}${log.length ? `<ul class="checks">${log.map(l => `<li class="${/^(Not true|Warning|The fix did not)/.test(l) ? 'no' : ''}">${safe(l)}</li>`).join('')}</ul>` : ''}</details>` : ''}</div>`;
+    ${d.cause || log.length ? `<details data-id="log${safe(d.at + d.orders + d.ended)}"><summary>Why</summary>${d.cause ? `<p>${safe(d.cause)}</p><p class="quiet small">Found by ${d.found_by === 'rule' ? 'a rule' : d.found_by === 'memory' ? 'the AI earlier, and remembered' : 'the AI'}</p>` : ''}${log.length ? `<ul class="checks">${log.map(l => `<li class="${/^(Not |Warning|The fix did not)/.test(l) ? 'no' : ''}">${safe(l)}</li>`).join('')}</ul>` : ''}</details>` : ''}</div>`;
 }
 
 export async function decisions(name) {

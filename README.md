@@ -9,11 +9,13 @@ It comes with a small online shop made of separate programs, a database and real
 ## How it works
 
 1. **Find.** It notices orders that stopped, and groups those that stopped at the same point.
-2. **Rules.** Known problems are explained at once, without AI.
+2. **Rules and memory.** Known problems are explained at once, without AI. When orders stop where a fix has worked before, that fix is offered again, but only while all its checks are true.
 3. **AI investigator.** For the rest, an AI chooses what to look at: logs, data, messages, settings, locks, the bank. It can only read.
 4. **Check in code.** An answer needs proof from the AI's own steps, and a fix whose safety checks are all true. Otherwise it goes back.
 5. **A person decides.** The page shows every fix that was weighed and what blocks the others. A person approves or says no, and both are kept with the reason. A safe fix can earn the right to run by itself, see below.
-6. **Prove it.** All checks are made again, the fix runs, and the order is read again to see whether it ended well.
+6. **Prove it.** All checks are made again, the fix runs, and the order is read again to see whether it ended well. With many orders, one goes first and the rest follow only if it worked.
+
+You can also look up any order by its number and read what every program, message and the bank say about it. That needs no AI.
 
 The hard part is money. When the bank answers too late, the money may be gone although nobody knows it. Retrying then charges the customer twice. Unstuck asks the bank first.
 
@@ -49,6 +51,24 @@ What the numbers do not show:
 - **One success was half right.** For the lost updates, Unstuck named the database, but blamed a lock where the cause was a trigger.
 - **Advice for a person is not checked by code.** Once the AI saw a missing right, but named the wrong database user to give it to.
 - **It is slow on a laptop.** A new failure took about five minutes with `gemma4:12b` on a Mac with 16 GB of memory.
+
+## Speed
+
+Measured on a Mac with 16 GB of memory. 100 orders were stuck each time, and the times are medians.
+
+| Orders in the shop | Unstuck finds the stuck ones in | Reading every order takes |
+|---|---|---|
+| 1,000 | 1.0 ms | 5.8 ms |
+| 10,000 | 1.6 ms | 6.2 ms |
+| 100,000 | 0.9 ms | 32 ms |
+| 1,000,000 | 1.1 ms | 1,524 ms |
+
+- **Repairing.** One approval repaired 500 of 500 orders in 10.99 seconds. A second person approved the same orders at the same moment. Orders harmed: 0.
+- **Many people.** With 50 people asking without a pause, 95% of the pages came within 3.31 ms. They share one look at the shop each second.
+- **Finding.** It reads only orders that are not finished or moved lately. Now and then it reads all of them, in the background, to find changes made by hand.
+- **Crashes.** Every fix is written down before it runs. If Unstuck stops in the middle, the log says so.
+
+`./start.sh speed` measures this again. It starts the shop afresh, so the orders in it are gone afterwards.
 
 ## Start it
 

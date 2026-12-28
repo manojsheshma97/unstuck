@@ -141,6 +141,12 @@ class Breaks {
         try (var p = new KafkaProducer<String, String>(KAFKA, new StringSerializer(), new StringSerializer())) { p.send(new ProducerRecord<>(topic, text)).get(); }
     }
 
+    /** So that nobody has to read every order to find the few that are not finished. */
+    void indexes() throws SQLException {
+        sql("create index if not exists orders_unfinished on orders.orders(id) where state not in ('sent','cancelled')");
+        sql("create index if not exists orders_moved on orders.orders(updated_at)");
+        sql("create index if not exists charges_order on bank.charges(order_id)");
+    }
     void stock() throws SQLException {
         for (var i : Runner.ITEMS) sql("insert into shipping.stock values ('" + i + "', 100000) on conflict (item) do update set count=100000");
     }

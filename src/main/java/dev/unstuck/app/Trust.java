@@ -69,7 +69,7 @@ public class Trust {
                 String fix = c.answer().fix();
                 if (!trust.of(shop.fix(fix)).on()) continue;
                 // Many at once means that something bigger is wrong than this fix can repair.
-                if (c.orders().size() > shop.trust().atMost() || notebook.automaticLastHour() + cases.plans(c).size() > shop.trust().atMostAnHour()) continue;
+                if (c.count() > shop.trust().atMost() || notebook.automaticLastHour() + cases.plans(c).size() > shop.trust().atMostAnHour()) continue;
                 if (wait.getOrDefault(c.key() + fix, 0L) > System.currentTimeMillis()) continue;
                 for (var d : cases.run(c, cases.plans(c), "Unstuck", "automatic")) {
                     did.put(d.order(), d.ended());

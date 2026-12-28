@@ -1,6 +1,7 @@
 #!/bin/sh
 # Starts the shop and Unstuck. Then open http://localhost:8200, and http://localhost:8210 to break the shop.
 #   ./start.sh          everything
+#   ./start.sh speed    measure again how fast it is with up to a million orders (about 2 minutes, starts the shop afresh)
 #   ./start.sh study    measure again how well each way of working repairs the shop (about 3 hours on a laptop, needs Ollama)
 set -e
 cd "$(dirname "$0")"
@@ -20,6 +21,9 @@ fi
 wait_for http://localhost:8210/state "The shop"
 if [ "$1" = study ]; then
   exec java -Xmx256m -cp "$classes" dev.unstuck.app.Study retry,rules,look,unstuck all 1 src/main/resources/static/study.json
+fi
+if [ "$1" = speed ]; then
+  exec java -Xmx256m -cp "$classes" dev.unstuck.app.Speed src/main/resources/static/speed.json
 fi
 if ! nc -z localhost 8200 2>/dev/null; then
   nohup java -Xmx256m -cp "$classes" dev.unstuck.app.Unstuck > run/unstuck.out 2>&1 &

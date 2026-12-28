@@ -52,17 +52,30 @@ class AnswerTest {
         assertEquals(1, Trust.inARow(List.of(outcome("c", "person", "fixed"), outcome("no 1", "person", "rejected"), outcome("a", "person", "fixed"))), "a no starts it again");
         assertEquals(1, Trust.inARow(List.of(outcome("c", "automatic", "fixed"), outcome("b", "person", "refused"), outcome("a", "person", "fixed"))), "it cannot earn trust by itself");
     }
+    static Fixes.Plan plan(int n) { return new Fixes.Plan("x", "", false, "A" + n, java.util.Map.of(), List.of()); }
+    @Test void oneOrderGoesFirstAndAFailureStopsTheRest() {
+        var plans = java.util.stream.IntStream.range(0, 200).mapToObj(AnswerTest::plan).toList();
+        var tried = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        var none = Cases.carefully(plans, p -> { tried.add(p.order()); return new Fixes.Done(p.order(), "failed", List.of()); });
+        assertEquals(List.of("A0"), List.copyOf(tried), "only the first was tried");
+        assertEquals(199, none.stream().filter(d -> d.ended().equals("stopped")).count());
+        var all = Cases.carefully(plans, p -> new Fixes.Done(p.order(), p.order().equals("A0") ? "refused" : "fixed", List.of()));
+        assertEquals(plans.stream().map(Fixes.Plan::order).toList(), all.stream().map(Fixes.Done::order).toList(), "every order is answered once, in order");
+        assertEquals(199, all.stream().filter(d -> d.ended().equals("fixed")).count(), "a check that says no to one order does not stop the others");
+        var some = Cases.carefully(plans, p -> new Fixes.Done(p.order(), p.order().equals("A50") ? "same" : "fixed", List.of()));
+        assertTrue(some.stream().filter(d -> d.ended().equals("stopped")).count() > 100, "a failure in the middle stops what has not begun");
+    }
     @Test void moneyAndSetAsideMessagesAlwaysNeedAPerson() {
         assertEquals(List.of("charge_again", "refund", "skip_message"), shop.fixes().stream().filter(Trust::never).map(Shop.Fix::id).sorted().toList());
         assertTrue(shop.trust().after() >= 3 && shop.trust().atMost() > 0 && shop.trust().atMostAnHour() > 0);
     }
-    /** Only the study may break the shop. Unstuck itself must not know the shop's code or its page for breaking things. */
+    /** Only the measurements may break the shop. Unstuck itself must not know the shop's code or its page for breaking things. */
     @Test void unstuckDoesNotKnowTheShop() throws Exception {
         try (var files = Files.list(Path.of("src/main/java/dev/unstuck/app"))) {
             for (var f : files.toList()) {
                 var text = Files.readString(f);
                 assertFalse(text.contains("dev.unstuck.shop") || text.contains("dev.unstuck.runner"), f.toString());
-                if (!f.endsWith("Study.java")) assertFalse(text.contains("/do/") || text.contains("8210"), f.toString());
+                if (!f.endsWith("Study.java") && !f.endsWith("Speed.java")) assertFalse(text.contains("/do/") || text.contains("8210"), f.toString());
             }
         }
         assertFalse(Files.readString(Path.of("shop.yml")).contains("/do/"));

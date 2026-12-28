@@ -1,0 +1,31 @@
+{
+  "repair" : {
+    "seconds" : 10.99,
+    "fixed" : 500,
+    "orders" : 500,
+    "harmed" : 0,
+    "second" : "refused"
+  },
+  "sizes" : [ {
+    "orders" : 1000,
+    "quick" : 1.02,
+    "all" : 5.75
+  }, {
+    "orders" : 10000,
+    "quick" : 1.6,
+    "all" : 6.22
+  }, {
+    "orders" : 100000,
+    "quick" : 0.86,
+    "all" : 32.01
+  }, {
+    "orders" : 1000000,
+    "quick" : 1.05,
+    "all" : 1524.22
+  } ],
+  "viewers" : {
+    "people" : 50,
+    "a_second" : 29098,
+    "slow_ms" : 3.31
+  }
+}

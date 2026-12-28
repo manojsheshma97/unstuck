@@ -43,6 +43,7 @@ public class Runner {
         Files.createDirectories(Path.of("run/settings"));
         breaks.topics();
         breaks.stock();
+        breaks.indexes();
         for (var s : SERVICES) { if (!Files.exists(settings(s))) Files.writeString(settings(s), usual(s)); start(s); }
         Runtime.getRuntime().addShutdownHook(new Thread(() -> running.values().forEach(Process::destroy)));
         var http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 8210), 0);
