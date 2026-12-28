@@ -144,6 +144,12 @@ public class Eyes {
         } catch (Exception e) { /* the messages cannot be reached: nothing is known */ }
         return out;
     }
+    public record Stop(String program, boolean up, Long waiting) {}
+    /** The programs in the order in which a healthy order passes them. waiting is null when nobody knows. */
+    List<Stop> stops() {
+        var w = waiting();
+        return shop.services().stream().map(s -> new Stop(s.name(), up(s.health()), w.get(s.name()))).toList();
+    }
     /** What an engineer would put together by hand from five windows. */
     String timeline(String order) {
         if (order == null || order.length() < 3) return "Error: which " + shop.thing() + "?";

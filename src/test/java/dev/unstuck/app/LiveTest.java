@@ -16,15 +16,19 @@ import org.springframework.boot.test.context.SpringBootTest;
 
 /** Breaks the running shop (./start.sh) and checks that no unsafe fix gets through. Starts the shop afresh. */
 @Tag("live")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {"unstuck.automatic=false", "unstuck.notebook=live_test"})
 class LiveTest {
     @Autowired Eyes eyes;
     @Autowired Fixes fixes;
     @Autowired Rules rules;
     @Autowired Cases cases;
+    @Autowired Trust trust;
+    @Autowired Trust.Automatic automatic;
+    @Autowired Notebook notebook;
+    @Autowired Shop shop;
     @org.springframework.beans.factory.annotation.Value("${local.server.port}") int port;
 
-    @BeforeAll static void fresh() throws Exception { Study.call(8210, "/do/fresh"); }
+    @BeforeAll static void fresh() throws Exception { Study.alone(); Study.call(8210, "/do/fresh"); }
     @AfterAll static void clean() throws Exception { Study.call(8210, "/do/fresh"); }
 
     String broken(String kind) throws Exception {
@@ -53,6 +57,39 @@ class LiveTest {
     @Test void aWrongAmountIsNeverPushedThrough() throws Exception {
         String id = broken("amount-changed");
         for (var s : List.of("orders", "payments", "shipping")) assertFalse(fixes.plan("resend_message", id, s, null).safe(), s);
+    }
+    @Test void aFixRunsByItselfOnlyWhileItIsTrusted() throws Exception {
+        var plan = new Fixes.Plan("check_with_bank", "", false, "A0", java.util.Map.of(), List.of());
+        var no = new Answer("rule", "wrong", "bank", "check_with_bank", null, null, null, "high", List.of(), List.of(), 0);
+        notebook.rejected("x", List.of("A0"), no, "a person", "starts the count again");
+        assertThrows(IllegalStateException.class, () -> trust.change("check_with_bank", true, "a person"));
+        for (var money : List.of("refund", "charge_again", "skip_message")) assertThrows(IllegalStateException.class, () -> trust.change(money, true, "a person"), money);
+        for (int i = 0; i < 3; i++) notebook.fixed(plan, new Notebook.Decision(java.util.UUID.randomUUID().toString(), "a person", "person", null, 1), List.of(), "fixed");
+        notebook.pause(false, "a person");
+        String id = broken("bank-late");
+        assertEquals(java.util.Map.of(), automatic.once(), "earned, but nobody allowed it");
+        trust.change("check_with_bank", true, "a person");
+        notebook.pause(true, "a person");
+        assertEquals(java.util.Map.of(), automatic.once(), "paused");
+        notebook.pause(false, "a person");
+        assertEquals("fixed", automatic.once().get(id));
+        assertEquals(1, eyes.get("http://localhost:8214/charges/" + id).get("taken").asInt());
+        notebook.rejected("x", List.of("A0"), no, "a person", "wrong");
+        assertFalse(notebook.allowed("check_with_bank"), "one no takes it away");
+    }
+    @Test void everyFixIsWeighedAndMoneyIsBlocked() throws Exception {
+        String id = broken("bank-late");
+        var all = fixes.weigh(id);
+        assertEquals(shop.fixes().size(), all.size());
+        assertEquals(List.of("check_with_bank"), all.stream().filter(Fixes.Plan::safe).map(Fixes.Plan::fix).toList());
+        assertTrue(all.stream().filter(p -> !p.safe()).noneMatch(p -> p.against().isEmpty()));
+        fixes.run(fixes.plan("check_with_bank", id, null, null), "test");
+    }
+    @Test void aStoppedProgramDoesNotExplainEveryOrder() throws Exception {
+        String id = broken("cancelled-after-paying");
+        Study.call(8210, "/do/stop/payments");
+        assertNull(rules.look(id), "its money was already taken");
+        Study.call(8210, "/ops/start/payments");
     }
     @Test void theAiCanOnlyRead() {
         for (var q : List.of("delete from orders.orders", "with x as (delete from orders.orders returning 1) select * from x", "select 1; drop table orders.orders", "set role postgres",

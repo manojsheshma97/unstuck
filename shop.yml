@@ -86,6 +86,7 @@ fixes:
     call: "http://localhost:8212/admin/refund/{order}"
   - id: skip_message
     title: Set a broken message aside
+    always_person: true
     about: Shipping is held up by a message that nobody can read. The message is kept in shipping.set_aside for a person, and the next messages go on.
     once: true
     checks:
@@ -112,13 +113,17 @@ fixes:
     call: "http://localhost:8210/ops/end-session/{pid}"
 
 # Problems so common that nobody needs AI for them. All checks of the fix must also pass.
+# only_if: the order must really be waiting for that program. A stopped program does not explain every stuck order.
 rules:
-  - { fix: start_service, service: orders, where: orders, cause: "The program orders has stopped, so nothing moves on." }
-  - { fix: start_service, service: payments, where: payments, cause: "The program payments has stopped, so nobody asks the bank for the money." }
-  - { fix: start_service, service: shipping, where: shipping, cause: "The program shipping has stopped, so paid orders are not packed." }
+  - { fix: start_service, service: orders, where: orders, only_if: "select exists (select 1 from orders.orders o left join payments.payments p on p.order_id=o.id left join shipping.parcels s on s.order_id=o.id where o.id=:order and (o.state='placed' and p.state in ('taken','refused') or o.state='paid' and s.state='sent'))", cause: "The program orders has stopped, so nothing moves on." }
+  - { fix: start_service, service: payments, where: payments, only_if: "select exists (select 1 from orders.orders o left join payments.payments p on p.order_id=o.id left join shipping.parcels s on s.order_id=o.id where o.id=:order and (o.state='placed' and coalesce(p.state,'') not in ('taken','refused')))", cause: "The program payments has stopped, so nobody asks the bank for the money." }
+  - { fix: start_service, service: shipping, where: shipping, only_if: "select exists (select 1 from orders.orders o left join payments.payments p on p.order_id=o.id left join shipping.parcels s on s.order_id=o.id where o.id=:order and (o.state='paid' and coalesce(s.state,'')<>'sent'))", cause: "The program shipping has stopped, so paid orders are not packed." }
   - { fix: skip_message, where: messages, cause: "Shipping is held up by a message it cannot read. All orders behind it wait." }
   - { fix: check_with_bank, where: bank, cause: "The bank was asked for the money, but its answer never arrived. It may have taken the money." }
   - { fix: charge_again, where: bank, cause: "The bank has no charge for this order, so the money was never taken." }
+
+# When a fix found by a rule may run by itself. Money never does.
+trust: { after: 3, at_most: 10, at_most_an_hour: 20 }
 
 # What must be true for every order, whatever anybody does.
 never:

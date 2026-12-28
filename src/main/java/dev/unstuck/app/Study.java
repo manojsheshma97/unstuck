@@ -30,8 +30,17 @@ public class Study {
         return JSON.readTree(HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).header("X-Unstuck", "1").POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString()).body());
     }
 
+    /** A running Unstuck that repairs by itself would spoil every measurement. */
+    static void alone() throws Exception {
+        JsonNode there;
+        try { there = JSON.readTree(HTTP.send(HttpRequest.newBuilder(URI.create("http://localhost:8200/api/home")).build(), HttpResponse.BodyHandlers.ofString()).body()); }
+        catch (java.io.IOException e) { return; } // it is not running
+        if (!there.path("automatic").isEmpty()) throw new IllegalStateException("Pause automatic fixes on http://localhost:8200/#/decisions first.");
+    }
+
     public static void main(String[] args) throws Exception {
-        try (var app = new SpringApplicationBuilder(Unstuck.class).web(WebApplicationType.NONE).run()) {
+        alone();
+        try (var app = new SpringApplicationBuilder(Unstuck.class).web(WebApplicationType.NONE).run("--unstuck.automatic=false", "--unstuck.notebook=study")) {
             var eyes = app.getBean(Eyes.class); var fixes = app.getBean(Fixes.class); var rules = app.getBean(Rules.class); var ai = app.getBean(Investigator.class);
             var kinds = new LinkedHashMap<String, String>();
             for (var k : eyes.get("http://localhost:8210/state").get("kinds")) {

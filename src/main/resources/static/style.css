@@ -52,3 +52,11 @@ img.pic { width: 100%; height: auto; border-radius: 18px; display: block; }
 th, td { overflow-wrap: normal; }
 td.n { white-space: nowrap; }
 @media (max-width: 600px) { .wide table { min-width: 520px; } }
+.map { list-style: none; padding: 0; margin: 20px 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.map li { background: var(--card); border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; position: relative; font-size: 14px; } .map b { font-size: 17px; } .map strong { color: var(--bad); font-size: 16px; margin-top: 4px; }
+.map li + li::before { content: "→"; position: absolute; left: -22px; top: 50%; transform: translateY(-50%); color: var(--quiet); font-size: 17px; }
+.split { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.split button { flex: none; }
+.dots { display: flex; gap: 6px; } .dots i { width: 12px; height: 12px; border-radius: 50%; background: var(--line); } .dots i.full { background: var(--accent); }
+@media (max-width: 600px) { .map { grid-template-columns: 1fr; gap: 8px; } .map li { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; } .map li + li::before { content: none; } header a { padding: 0 11px; } }
+.item > span:last-child { flex: none; text-align: right; } .item > span:first-child { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }

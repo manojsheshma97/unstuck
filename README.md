@@ -12,10 +12,22 @@ It comes with a small online shop made of separate programs, a database and real
 2. **Rules.** Known problems are explained at once, without AI.
 3. **AI investigator.** For the rest, an AI chooses what to look at: logs, data, messages, settings, locks, the bank. It can only read.
 4. **Check in code.** An answer needs proof from the AI's own steps, and a fix whose safety checks are all true. Otherwise it goes back.
-5. **A person decides.** Nothing runs without approval, and every approval is recorded.
+5. **A person decides.** The page shows every fix that was weighed and what blocks the others. A person approves or says no, and both are kept with the reason. A safe fix can earn the right to run by itself, see below.
 6. **Prove it.** All checks are made again, the fix runs, and the order is read again to see whether it ended well.
 
 The hard part is money. When the bank answers too late, the money may be gone although nobody knows it. Retrying then charges the customer twice. Unstuck asks the bank first.
+
+## Who decides
+
+Repairing by itself is useful, but it has to be earned:
+
+- Only a fix whose cause was found by a rule can run by itself. What the AI found always needs a person, and so does everything that moves money.
+- People must approve a fix three times in a row, and it must work each time. Then a person may allow it on the Decisions page.
+- One failure, or one "no" from a person, takes the right away.
+- With more than 10 orders stuck at once, or after 20 automatic fixes in an hour, it stops and asks. Then something bigger is wrong.
+- All safety checks are made again each time, exactly as for a person. One button pauses everything.
+
+The limits are in `shop.yml`. The measurements below were made without automatic fixes.
 
 ## Results
 

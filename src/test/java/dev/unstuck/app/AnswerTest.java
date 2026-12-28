@@ -44,6 +44,18 @@ class AnswerTest {
         for (var r : shop.rules()) { assertNotNull(shop.fix(r.fix())); assertTrue(shop.places().contains(r.where())); }
         assertTrue(shop.fix("refund").money() && shop.fix("charge_again").money());
     }
+    static Notebook.Outcome outcome(String decision, String how, String ended) { return new Notebook.Outcome(decision, how, ended); }
+    @Test void trustIsEarnedByDecisionsAndLostByOneFailure() {
+        assertEquals(2, Trust.inARow(List.of(outcome("b", "person", "fixed"), outcome("a", "person", "moved"))));
+        assertEquals(1, Trust.inARow(List.of(outcome("a", "person", "fixed"), outcome("a", "person", "fixed"), outcome("a", "person", "fixed"))), "one click counts once");
+        assertEquals(0, Trust.inARow(List.of(outcome("b", "person", "fixed"), outcome("b", "person", "failed"), outcome("a", "person", "fixed"))), "a click that partly failed does not count");
+        assertEquals(1, Trust.inARow(List.of(outcome("c", "person", "fixed"), outcome("no 1", "person", "rejected"), outcome("a", "person", "fixed"))), "a no starts it again");
+        assertEquals(1, Trust.inARow(List.of(outcome("c", "automatic", "fixed"), outcome("b", "person", "refused"), outcome("a", "person", "fixed"))), "it cannot earn trust by itself");
+    }
+    @Test void moneyAndSetAsideMessagesAlwaysNeedAPerson() {
+        assertEquals(List.of("charge_again", "refund", "skip_message"), shop.fixes().stream().filter(Trust::never).map(Shop.Fix::id).sorted().toList());
+        assertTrue(shop.trust().after() >= 3 && shop.trust().atMost() > 0 && shop.trust().atMostAnHour() > 0);
+    }
     /** Only the study may break the shop. Unstuck itself must not know the shop's code or its page for breaking things. */
     @Test void unstuckDoesNotKnowTheShop() throws Exception {
         try (var files = Files.list(Path.of("src/main/java/dev/unstuck/app"))) {

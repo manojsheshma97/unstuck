@@ -54,8 +54,23 @@ public class Fixes {
         return new Plan(id, fix.title(), fix.money(), order, p, fix.checks().stream().map(c -> new Checked(fill(c.says(), p), holds(c, p))).toList());
     }
 
+    /** Every fix there is, with what speaks against it now. For a fix with a choice, the choice that comes closest. */
+    List<Plan> weigh(String order) {
+        var out = new ArrayList<Plan>();
+        for (var f : shop.fixes()) {
+            var tries = new ArrayList<Plan>();
+            if ("service".equals(f.needs())) for (var s : shop.services()) tries.add(plan(f.id(), order, s.name(), null));
+            else if ("pid".equals(f.needs())) for (var pid : eyes.holders()) tries.add(plan(f.id(), order, null, pid));
+            else tries.add(plan(f.id(), order, null, null));
+            out.add(tries.stream().min(java.util.Comparator.comparingInt(p -> p.against().size()))
+                    .orElseGet(() -> new Plan(f.id(), f.title(), f.money(), order, Map.of(), List.of(new Checked("A session holds others up", false)))));
+        }
+        return out;
+    }
+
     /** Runs an approved fix for one order. The checks are made again, because the world may have changed since the approval. */
-    Done run(Plan asked, String by) {
+    Done run(Plan asked, String by) { return run(asked, new Notebook.Decision(java.util.UUID.randomUUID().toString(), by, "person", null, 0)); }
+    Done run(Plan asked, Notebook.Decision decision) {
         one.lock();
         var log = new ArrayList<String>();
         String ended;
@@ -75,7 +90,7 @@ public class Fixes {
             }
         } catch (Exception e) { log.add("The fix did not work: " + e.getMessage()); ended = "failed"; }
         finally { one.unlock(); }
-        notebook.fixed(asked, by, log, ended);
+        notebook.fixed(asked, decision, log, ended);
         return new Done(asked.order, ended, log);
     }
 
