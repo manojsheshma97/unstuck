@@ -27,7 +27,7 @@ class Breaks {
     interface Act { List<String> run() throws Exception; }
     /**
      * where: the place of the fault; two where both are a fair answer. fixes: what may rightly be done about it; "none" means a person must act.
-     * known: Unstuck has a rule or guide for it. exam: written after Unstuck was finished, and used only to test it.
+     * known: Unstuck has a rule or guide for it. exam: kept aside, never used to improve the AI, only for the final test.
      */
     record Kind(String id, String title, boolean known, Set<String> where, Set<String> fixes, Act act) {
         boolean exam() { return EXAM.contains(id); }

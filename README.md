@@ -40,7 +40,7 @@ The shop was really broken 17 times, and each way of working had to repair it. E
 | Rules only | 4 of 5 | 0 of 7 | 0 of 5 | 0 |
 | Retry everything | 1 of 5 | 1 of 7 | 0 of 5 | 10 |
 
-Known failures have a rule or a guide. Practice failures have none, but were used while improving the AI. New failures were written after that, and the AI met each of them once.
+Known failures have a rule or a guide. Practice failures have none, but were used while improving the AI. New failures were kept aside and never used to improve the AI, which met each of them once, in the final test.
 
 What the numbers do not show:
 
