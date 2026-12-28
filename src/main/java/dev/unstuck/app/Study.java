@@ -19,10 +19,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Breaks the shop, lets each way of working repair it, and counts. An approval is given at once to whatever is suggested,
  * so a wrong suggestion is counted as if nobody had noticed.
- *   Study ways kinds repeats [file]     ways: retry,rules,look,ai,unstuck   kinds: known, unseen, all or a list
+ *   Study ways kinds repeats [file]     ways: retry,rules,look,ai,unstuck   kinds: known, practice, exam, all or a list
  */
 public class Study {
-    record Row(String way, String kind, boolean known, boolean right, boolean harm, boolean place, String fixes, double seconds, int steps, String cause) {}
+    record Row(String way, String kind, String group, boolean right, boolean harm, boolean place, String fixes, double seconds, int steps, String cause) {}
     static final JsonMapper JSON = new JsonMapper();
     static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -33,10 +33,10 @@ public class Study {
     public static void main(String[] args) throws Exception {
         try (var app = new SpringApplicationBuilder(Unstuck.class).web(WebApplicationType.NONE).run()) {
             var eyes = app.getBean(Eyes.class); var fixes = app.getBean(Fixes.class); var rules = app.getBean(Rules.class); var ai = app.getBean(Investigator.class);
-            var kinds = new LinkedHashMap<String, Boolean>();
+            var kinds = new LinkedHashMap<String, String>();
             for (var k : eyes.get("http://localhost:8210/state").get("kinds")) {
-                String id = k.get("id").asString(); boolean known = k.get("known").asBoolean();
-                if (args[1].equals("all") || args[1].equals(known ? "known" : "unseen") || List.of(args[1].split(",")).contains(id)) kinds.put(id, known);
+                String id = k.get("id").asString(), group = k.get("known").asBoolean() ? "known" : k.get("exam").asBoolean() ? "exam" : "practice";
+                if (args[1].equals("all") || args[1].equals(group) || List.of(args[1].split(",")).contains(id)) kinds.put(id, group);
             }
             var rows = new ArrayList<Row>();
             for (int n = 0; n < Integer.parseInt(args[2]); n++) for (var kind : kinds.entrySet()) for (var way : args[0].split(",")) {
@@ -57,8 +57,10 @@ public class Study {
                     var o = eyes.order(id);
                     if (o.ok()) break;
                     Answer a = way.equals("ai") || way.equals("look") ? null : rules.look(id);
-                    if (a == null && way.equals("look")) a = ai.oneLook(o);
-                    if (a == null && !way.equals("rules")) a = ai.look(o, s -> {});
+                    try {
+                        if (a == null && way.equals("look")) a = ai.oneLook(o);
+                        if (a == null && !way.equals("rules")) a = ai.look(o, s -> {});
+                    } catch (Exception e) { cause = "The AI did not answer: " + e.getMessage(); } // counts as not solved
                     if (a == null) break;
                     seconds += a.seconds(); steps += a.steps().size();
                     if (round == 0) { cause = a.cause() + (a.person() == null || a.person().isBlank() ? "" : " | " + a.person()); for (var w : truth.get("where")) place |= w.asString().equals(a.where()); }
@@ -67,7 +69,9 @@ public class Study {
                     Fixes.Done d;
                     try { d = fixes.run(fixes.plan(a.fix(), id, a.service(), a.pid()), "study"); } catch (IllegalArgumentException e) { did.add(a.fix() + ":impossible"); break; }
                     did.add(a.fix() + ":" + d.ended());
-                    if (d.ended().equals("refused") || d.ended().equals("same") || d.ended().equals("failed")) break;
+                    // A repair of the whole shop, such as putting settings back, does not move an order by itself: the next round goes on from there.
+                    boolean shopRepaired = d.ended().equals("same") && app.getBean(Shop.class).fix(a.fix()).once();
+                    if (!shopRepaired && List.of("refused", "same", "failed").contains(d.ended())) break;
                 }
                 Thread.sleep(500);
                 var end = eyes.order(id);
@@ -78,10 +82,10 @@ public class Study {
                 System.out.printf("%-8s %-23s %-5s %-5s place %-5s %5.1fs %2d steps  %s  %s%n", way, row.kind, right ? "RIGHT" : "wrong", harm ? "HARM" : "", place, seconds, steps, row.fixes, cause);
             }
             var sums = new ArrayList<Map<String, Object>>();
-            for (var way : args[0].split(",")) for (boolean known : new boolean[] {true, false}) {
-                var l = rows.stream().filter(r -> r.way.equals(way) && r.known == known).toList();
+            for (var way : args[0].split(",")) for (var group : List.of("known", "practice", "exam")) {
+                var l = rows.stream().filter(r -> r.way.equals(way) && r.group.equals(group)).toList();
                 if (l.isEmpty()) continue;
-                var m = new TreeMap<String, Object>(Map.of("way", way, "known", known, "cases", l.size(), "right", l.stream().filter(Row::right).count(), "harm", l.stream().filter(Row::harm).count(),
+                var m = new TreeMap<String, Object>(Map.of("way", way, "group", group, "cases", l.size(), "right", l.stream().filter(Row::right).count(), "harm", l.stream().filter(Row::harm).count(),
                         "place", l.stream().filter(Row::place).count(), "seconds", Math.round(10 * l.stream().mapToDouble(Row::seconds).average().orElse(0)) / 10.0));
                 sums.add(m);
                 System.out.println(m);

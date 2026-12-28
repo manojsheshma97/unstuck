@@ -49,3 +49,6 @@ img.pic { width: 100%; height: auto; border-radius: 18px; display: block; }
 .busy::after { content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 10px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: turn 1s linear infinite; vertical-align: -1px; } @keyframes turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .busy::after { animation: none; } }
 @media (max-width: 520px) { h1 { font-size: 28px; } .bar { grid-template-columns: 1fr 64px; } .bar span:first-child { grid-column: 1 / -1; } .item { align-items: flex-start; } }
+th, td { overflow-wrap: normal; }
+td.n { white-space: nowrap; }
+@media (max-width: 600px) { .wide table { min-width: 520px; } }

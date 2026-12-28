@@ -163,6 +163,10 @@ public class Eyes {
         var a = sql("select w.pid as waiting_pid, w.application_name as waiting_program, b.pid as blocking_pid, b.application_name as blocking_program, b.state as blocking_state, b.state_change as since, b.query as last_question from pg_stat_activity w join pg_stat_activity b on b.pid = any(pg_blocking_pids(w.pid))");
         return a.equals("No rows.") ? "No session waits for another." : a;
     }
+    /** The sessions that hold others up. */
+    List<Integer> holders() {
+        return java.util.regex.Pattern.compile("blocking_pid=(\\d+)").matcher(blocked()).results().map(m -> Integer.valueOf(m.group(1))).distinct().toList();
+    }
     String messages(String topic, String contains) {
         if (!shop.topics().contains(topic)) return "Error: no topic " + topic + ". There are " + shop.topics() + ".";
         try (var c = new KafkaConsumer<>(Map.<String, Object>of("bootstrap.servers", shop.kafka(), "default.api.timeout.ms", "5000"), new StringDeserializer(), new StringDeserializer())) {

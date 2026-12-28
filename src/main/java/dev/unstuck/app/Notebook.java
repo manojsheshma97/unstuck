@@ -32,5 +32,5 @@ public class Notebook {
     void fixed(Fixes.Plan p, String by, List<String> log, String ended) {
         db.sql("insert into fixed(order_id, fix, params, approved_by, log, ended) values (?,?,?,?,?,?)").params(p.order(), p.fix(), json.writeValueAsString(p.params()), by, json.writeValueAsString(log), ended).update();
     }
-    List<Map<String, Object>> history(int n) { return db.sql("select order_id, fix, approved_by, at::text, log, ended from fixed order by id desc limit ?").param(n).query().listOfRows(); }
+    List<Map<String, Object>> history(int n) { return db.sql("select order_id, fix, approved_by, at::text, log, ended from fixed where approved_by not in ('study', 'test') order by id desc limit ?").param(n).query().listOfRows(); }
 }

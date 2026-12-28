@@ -13,13 +13,13 @@ let timer; const say = s => { $('say').textContent = s; clearTimeout(timer); tim
 let data, result = {}, shown = '', open = new Set(), approver = '';
 
 const orders = c => c.orders.length === 1 ? 'Order ' + c.orders[0] : c.orders.length + ' orders';
-// The first step that has not happened yet is where it stopped.
-const at = c => { const i = c.steps.findIndex(s => s.startsWith('no ')); return i < 0 ? c.steps.length - 1 : i; };
+// The last step that has begun. Why it went no further is for the answer to say.
+const at = c => c.steps.findLastIndex(s => !s.startsWith('no '));
 const reason = c => c.looking ? 'The AI is looking…' : c.answer ? c.answer.cause : 'Cause not known yet';
 
 function home() {
   const n = data.cases.reduce((a, c) => a + c.orders.length, 0);
-  const past = data.history.map(h => `<tr><td>${safe(h.order_id)}</td><td>${safe(h.fix.replaceAll('_', ' '))}</td><td>${{ fixed: '<span class="good">Fixed</span>', moved: 'Moved on', same: 'Did not help', refused: 'Not allowed', failed: '<span class="bad">Failed</span>' }[h.ended]}</td><td>${safe(h.approved_by)}</td></tr>`).join('');
+  const past = data.history.slice(0, 5).map(h => `<tr><td>${safe(h.order_id)}</td><td>${safe(h.fix.replaceAll('_', ' '))}</td><td>${{ fixed: '<span class="good">Fixed</span>', moved: 'Moved on', same: 'No change yet', refused: 'Not allowed', failed: '<span class="bad">Failed</span>' }[h.ended]}</td><td>${safe(h.approved_by)}</td></tr>`).join('');
   return `<h1>${n ? n + (n === 1 ? ' order is stuck' : ' orders are stuck') : 'Nothing is stuck'}</h1>
   <p class="lead">${n ? 'Open one to see why, and what can be done.' : `${data.counts.good} of ${data.counts.all} orders ended well. To see Unstuck work, <a href="http://localhost:8210" target="_blank" rel="noopener">break the shop</a>.`}</p>
   ${data.cases.map(c => `<a class="card item" href="#/case/${encodeURIComponent(c.key)}"><span><b>${orders(c)}</b><br><span class="${c.looking ? 'busy' : ''}">${safe(reason(c))}</span></span><span class="quiet small">${money(c.amount)}<br>${ago(c.since)}</span></a>`).join('')}
@@ -30,11 +30,11 @@ const steps = (l, proof = []) => l.map(s => `<div class="step"><h3>${s.n}. ${too
 
 function one(key) {
   const c = data.cases.find(x => x.key === key), done = result[key];
-  const ended = done ? `<div class="card" role="status"><h2 style="margin-top:0">${done.every(d => d.ended === 'fixed') ? '<span class="good">Fixed</span>' : done.some(d => d.ended === 'moved') ? 'It moved on, but is not finished' : done.some(d => d.ended === 'fixed') ? 'Some are fixed' : 'Not fixed'}</h2>${done.map(d => `<p><b>${safe(d.order)}</b></p><ul class="checks">${d.log.map(l => `<li class="${/^(Not true|Warning|The fix did not)/.test(l) ? 'no' : ''}">${safe(l)}</li>`).join('')}</ul>`).join('')}</div>` : '';
+  const ended = done ? `<div class="card" role="status"><h2 style="margin-top:0">${done.every(d => d.ended === 'fixed') ? '<span class="good">Fixed</span>' : done.some(d => d.ended === 'moved') ? 'It moved on, but is not finished' : done.some(d => d.ended === 'fixed') ? 'Some are fixed' : done.every(d => d.ended === 'same') ? 'Done, but the order has not moved yet' : 'Not fixed'}</h2>${done.map(d => `<p><b>${safe(d.order)}</b></p><ul class="checks">${d.log.map(l => `<li class="${/^(Not true|Warning|The fix did not)/.test(l) ? 'no' : ''}">${safe(l)}</li>`).join('')}</ul>`).join('')}</div>` : '';
   if (!c) return `<h1>No longer stuck</h1>${ended}<p><a class="go" href="#/">Back</a></p>`;
   const a = c.answer, p = c.plans, allowed = p.filter(x => x.safe), cash = p.some(x => x.money);
   let what;
-  if (c.looking) what = `<div class="card"><h2 style="margin-top:0" class="busy">The AI is looking</h2><p class="quiet">It chooses what to check next. This takes a minute or two.</p>${steps(c.looking)}</div>`;
+  if (c.looking) what = `<div class="card"><h2 style="margin-top:0" class="busy">The AI is looking</h2><p class="quiet">It chooses what to check next. On a small computer this takes about five minutes.</p>${steps(c.looking)}</div>`;
   else if (!a) what = `<div class="card"><h2 style="margin-top:0">Nobody knows why yet</h2><p>No rule fits. The AI can look into the programs, the database, the messages and the bank. It can only read.</p>${c.trouble ? `<p class="bad">${safe(c.trouble)}</p>` : ''}<div class="row"><button class="go" data-look ${data.busy ? 'disabled' : ''}>Find out why</button>${data.busy ? '<span class="quiet">The AI is busy with another problem.</span>' : ''}</div></div>`;
   else what = `<div class="card"><h2 style="margin-top:0">Why it is stuck</h2><p>${safe(a.cause)}</p><p class="quiet small">${a.by === 'rule' ? 'Found by a rule' : a.by === 'ai' ? `Found by the AI in ${Math.round(a.seconds)} seconds. It is ${{ high: 'very', medium: 'fairly', low: 'not very' }[a.sure] || 'not very'} sure.` : 'The AI gave up'}</p>
     ${a.steps.length ? `<details data-id="steps"><summary>What the AI looked at (${a.steps.length} steps)</summary>${steps(a.steps, a.proof)}</details>` : ''}</div>
@@ -44,7 +44,7 @@ function one(key) {
     : `<div class="card"><h2 style="margin-top:0">A person must act</h2><p>${safe(a.person)}</p></div>`}
     ${a.by === 'rule' ? '' : `<button class="go soft" data-look ${data.busy ? 'disabled' : ''}>Look again</button>`}`;
   return `<h1>${orders(c)}</h1><p class="lead">${money(c.amount)}, stuck for ${ago(c.since)}</p>
-  <ol class="path" aria-label="How far it came">${c.steps.map((s, i) => `<li class="${i === at(c) ? 'here' : ''}">${safe(s[0].toUpperCase() + s.slice(1))}${i === at(c) ? ' · stopped here' : ''}</li>`).join('')}</ol>
+  <ol class="path" aria-label="How far it came">${c.steps.map((s, i) => `<li class="${i === at(c) ? 'here' : ''}">${safe(s[0].toUpperCase() + s.slice(1))}${i === at(c) ? ' · got this far' : ''}</li>`).join('')}</ol>
   ${c.orders.length > 1 ? `<details data-id="orders"><summary>Which orders</summary><p>${c.orders.map(safe).join(', ')}</p></details>` : ''}${ended}${what}`;
 }
 
@@ -52,7 +52,7 @@ async function draw() {
   const h = location.hash || '#/', key = h.startsWith('#/case/') ? decodeURIComponent(h.slice(7)) : null;
   document.querySelectorAll('nav a[href^="#"]').forEach(a => a.getAttribute('href') === (key ? '#/' : h) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   let html;
-  if (h === '#/developer') { if (shown.startsWith('dev')) return; html = await developer(); shown = 'dev'; }
+  if (h === '#/developer') { if (shown === 'dev') return; html = await developer(); shown = 'dev'; }
   else {
     try { data = await api('home'); } catch (e) { html = `<h1>Not connected</h1><p class="lead">${safe(e.message)} Run ./start.sh and wait a moment.</p>`; }
     if ((location.hash || '#/') !== h) return;

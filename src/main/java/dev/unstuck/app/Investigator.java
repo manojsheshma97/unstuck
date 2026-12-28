@@ -108,6 +108,7 @@ public class Investigator {
         var steps = new ArrayList<Answer.Step>();
         var talk = new ArrayList<Object>(List.of(Map.of("role", "system", "content", rulesOfTheJob()), Map.of("role", "user", "content", start(o))));
         int nothingNew = 0;
+        boolean weighed = false;
         while (steps.size() < MOST_STEPS && nothingNew < 2) {
             var m = ask(talk, tools(), false);
             talk.add(m);
@@ -119,6 +120,11 @@ public class Investigator {
                 if (name.equals("answer")) {
                     var answer = read(a, steps, began);
                     String problem = problem(o.id(), answer);
+                    if (problem == null && answer.fix() == null && !weighed) { // "a person must do it" is only accepted after the fixes were weighed
+                        weighed = true;
+                        String possible = possible(o.id());
+                        if (!possible.isEmpty()) problem = possible;
+                    }
                     if (problem == null) return answer;
                     nothingNew++;
                     talk.add(Map.of("role", "tool", "tool_name", "answer", "content", "Your answer was not accepted. " + problem + " Look again."));
@@ -145,12 +151,12 @@ public class Investigator {
         var facts = new StringBuilder(start(o)).append("\nThis is all that was looked at:\n");
         for (var s : steps) facts.append("STEP ").append(s.n()).append(" ").append(s.tool()).append(" ").append(s.asked()).append("\n").append(s.saw()).append("\n");
         if (steps.stream().noneMatch(s -> s.tool().equals("guides"))) facts.append("COMPANY GUIDES THAT MAY FIT\n").append(eyes.guides(facts.toString()));
+        facts.append(possible(o.id()));
         var talk = new ArrayList<Object>(List.of(Map.of("role", "system", "content", rulesOfTheJob()), Map.of("role", "user", "content", facts + "\nYou cannot look further. Think about what these facts prove, then call answer.")));
         Answer last = null;
         for (int i = 0; i < 3; i++) {
-            var m = ask(talk, List.of(answerTool()), true);
-            JsonNode a = null;
-            for (var c : m.path("tool_calls")) if (c.path("function").path("name").asString("").equals("answer")) a = c.path("function").path("arguments");
+            var m = decide(talk);
+            var a = answerIn(m);
             if (a == null) { talk.add(Map.of("role", "user", "content", "Call the tool answer.")); continue; }
             last = read(a, steps, began);
             String problem = problem(o.id(), last);
@@ -161,19 +167,47 @@ public class Investigator {
         return new Answer("nobody", last == null ? "The AI could not find the cause." : "The AI has no cause it can prove. Its last idea was: " + last.cause(), last == null ? null : last.where(), null, null, null, "Look at the steps and decide.", "low", List.of(), steps, seconds(began));
     }
 
+    /** Every fix whose checks are all true now. Code finds these, so the AI cannot overlook one. Whether it removes the cause is for the AI to say. */
+    private String possible(String order) {
+        var out = new ArrayList<String>();
+        for (var f : shop.fixes()) {
+            var services = "service".equals(f.needs()) ? shop.services().stream().map(Shop.Program::name).toList() : java.util.Collections.<String>singletonList(null);
+            var pids = "pid".equals(f.needs()) ? eyes.holders() : java.util.Collections.<Integer>singletonList(null);
+            for (var service : services) for (var pid : pids) {
+                var plan = fixes.plan(f.id(), order, service, pid);
+                if (plan.safe()) out.add("- " + f.id() + (service == null ? "" : ", service " + service) + (pid == null ? "" : ", pid " + pid) + ". True now: " + plan.checks().stream().map(Fixes.Checked::says).collect(Collectors.joining("; ")) + ".");
+            }
+        }
+        return out.isEmpty() ? "" : "These fixes are allowed now:\n" + String.join("\n", out) + "\nWhat is true now may point to the cause. Choose one of them only when it removes the cause. If the cause would stay, keep fix none.\n";
+    }
+
     /** For comparison only: the same AI gets one large pile of facts and must answer at once. */
     Answer oneLook(Eyes.Order o) throws Exception {
         long began = System.nanoTime();
         var facts = new StringBuilder(start(o)).append("\nPROGRAMS\n").append(eyes.programs());
         for (var s : shop.services()) facts.append("\nLOG OF ").append(s.name()).append("\n").append(eyes.logs(s.name(), null, 15));
-        var m = ask(List.of(Map.of("role", "system", "content", rulesOfTheJob()), Map.of("role", "user", "content", facts + "\nYou cannot look at anything else. Call answer now. proof may be empty.")), List.of(answerTool()), true);
-        for (var c : m.path("tool_calls")) if (c.path("function").path("name").asString("").equals("answer")) return read(c.path("function").path("arguments"), List.of(), began);
+        var a = answerIn(decide(List.of(Map.of("role", "system", "content", rulesOfTheJob()), Map.of("role", "user", "content", facts + "\nYou cannot look at anything else. Call answer now. proof may be empty."))));
+        if (a != null) return read(a, List.of(), began);
         return new Answer("nobody", "No answer.", null, null, null, null, null, "low", List.of(), List.of(), seconds(began));
     }
 
+    private static JsonNode answerIn(JsonNode m) {
+        for (var c : m.path("tool_calls")) if (c.path("function").path("name").asString("").equals("answer")) return c.path("function").path("arguments");
+        return null;
+    }
+    /** Thinks, then answers. A small model can think until its room is used up; then it gets its own notes back and has to answer from them. */
+    private JsonNode decide(List<Object> talk) throws Exception {
+        var m = ask(talk, List.of(answerTool()), true);
+        String notes = m.path("thinking").asString("");
+        if (answerIn(m) != null || notes.isBlank()) return m;
+        var again = new ArrayList<Object>(talk);
+        again.add(Map.of("role", "user", "content", "These are your own notes so far:\n" + notes.substring(Math.max(0, notes.length() - 4000)) + "\nThe time to think is over. Call answer now with the cause the facts prove best."));
+        return ask(again, List.of(answerTool()), false);
+    }
+
     private JsonNode ask(List<Object> talk, List<Object> tools, boolean think) throws Exception {
-        var body = Map.of("model", model, "stream", false, "think", think, "keep_alive", "5m", "messages", talk, "tools", tools, "options", Map.of("temperature", 0, "num_ctx", 12288, "num_predict", think ? 3000 : 700));
-        var q = HttpRequest.newBuilder(URI.create(url + "/api/chat")).timeout(Duration.ofMinutes(4)).POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var body = Map.of("model", model, "stream", false, "think", think, "keep_alive", "5m", "messages", talk, "tools", tools, "options", Map.of("temperature", 0, "num_ctx", 12288, "num_predict", think ? 2000 : 700));
+        var q = HttpRequest.newBuilder(URI.create(url + "/api/chat")).timeout(Duration.ofMinutes(10)).POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
         var r = http.send(q, HttpResponse.BodyHandlers.ofString());
         for (int again = 0; again < 2 && r.statusCode() >= 500; again++) { // the model sometimes stops when memory is short, and starts again by itself
             Thread.sleep(3000);

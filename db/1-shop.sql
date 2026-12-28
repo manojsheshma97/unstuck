@@ -8,6 +8,8 @@ create role looker login password 'local';
 alter role looker set default_transaction_read_only = on;
 alter role looker set statement_timeout = '3s';
 grant pg_monitor to looker;
+-- PostgreSQL lets everybody end their own sessions. Nobody here needs that, so only the administrator keeps it.
+revoke execute on function pg_terminate_backend(int, bigint), pg_cancel_backend(int) from public;
 
 create schema orders authorization orders_app;
 create schema payments authorization payments_app;
